@@ -11,3 +11,6 @@ __pycache__/
 test-results/
 
 .models/
+
+downloads/
+public/Riffline-*.zip

@@ -134,8 +134,8 @@ def transcribe(path: str) -> dict:
     duration = round(len(samples) / RATE, 3)
     notes = _decode(*_predict(samples), duration)
     bpm = _tempo(notes)
-    annotate(samples, notes)
-    return {"duration": duration, "bpm": bpm, "waveform": _waveform(samples), "notes": notes}
+    pitch = annotate(samples, notes)
+    return {"duration": duration, "bpm": bpm, "waveform": _waveform(samples), "notes": notes, "pitch": pitch}
 
 
 if __name__ == "__main__":

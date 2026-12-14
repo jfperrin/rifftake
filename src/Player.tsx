@@ -1,8 +1,10 @@
 import { memo, useRef, useState } from 'react'
-import { AudioLines, ChevronDown, Expand, Gauge, Guitar, LoaderCircle, Minimize,
+import { AppWindow, AudioLines, ChevronDown, Columns2, Expand, ExternalLink, Gauge, Guitar, Link2, LoaderCircle, Minimize, PanelsTopLeft, RotateCw,
   Pause, Play, Repeat2, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react'
 import type { Player } from './usePlayer'
 import { clock, type Track } from './music'
+import type { Passage } from './passages'
+import { VideoDownload } from './VideoDownload'
 
 export function Video({ track, player }: { track: Track; player: Player }) {
   const panel = useRef<HTMLDivElement>(null)
@@ -15,6 +17,44 @@ export function Video({ track, player }: { track: Track; player: Player }) {
     if (document.fullscreenElement) void document.exitFullscreen()
     else if (document.fullscreenEnabled) void panel.current?.requestFullscreen()
     else setBig(!big)
+  }
+
+  if (track.kind === 'youtube' && player.fallback) {
+    const url = 'https://youtu.be/' + track.videoId + '?t=' + Math.floor(player.time)
+    const { tab } = player
+    const stalled = tab.pending && (tab.stage === 'access' || tab.stage === 'error')
+    if (tab.pending || tab.linked) return <div className={'screen practice tab-player' + (tab.linked ? ' linked' : '')}>
+      <div className="practice-mode">{tab.linked || stalled ? <Link2 /> : <LoaderCircle className="spin" />}
+        {tab.linked ? 'Onglet YouTube synchronisé' : stalled ? 'Connexion interrompue' : 'Connexion à YouTube…'}</div>
+      {(!tab.split || tab.message) && <p role="status">{tab.message || 'La tablature apparaît sous la vidéo sur YouTube.'}</p>}
+      <div className="practice-actions">
+        {stalled ? <button className="primary" onClick={tab.retry}><RotateCw />Reconnecter</button> :
+          (tab.linked || tab.stage === 'player') && <button className="primary"
+          onClick={tab.linked ? player.toggle : () => tab.send('play')}>{playing ? <Pause /> : <Play />}
+          {playing ? 'Pause' : 'Lire sur YouTube'}</button>}
+        {!tab.split && <button onClick={() => tab.send('focus')}>Voir l’onglet</button>}
+        <button onClick={tab.disconnect}>{tab.linked ? 'Dissocier' : 'Annuler'}</button>
+      </div>
+      {tab.linked && <div className="practice-options"><Volume1 />
+        <input type="range" min="0" max="1" step=".01" aria-label="Volume général" value={volume}
+          onChange={event => changeVolume(+event.target.value)} />
+      </div>}
+    </div>
+    return <div className="screen practice">
+      <div className="practice-mode"><AudioLines />{player.stemClock ? 'Pistes séparées' :
+        player.soundError ? 'Défilement sans son' : 'Tablature synthétisée'}</div>
+      {error && <p role="status">{error}</p>}
+      <div className="practice-actions">
+        <button className="primary" onClick={player.toggle}>{playing ? <Pause /> : <Play />}
+          {playing ? 'Pause' : player.stemClock ? 'Lire les pistes' : 'Lire la tablature'}</button>
+        <a href={url} target="_blank" rel="noreferrer">Ouvrir YouTube <ExternalLink /></a>
+      </div>
+      <div className="practice-options">
+        <Volume1 /><input type="range" min="0" max="1" step=".01" aria-label="Volume général" value={volume}
+          onChange={event => changeVolume(+event.target.value)} />
+        {error && <button onClick={player.retryYouTube} title="Réessayer la lecture YouTube"><RotateCw />Réessayer</button>}
+      </div>
+    </div>
   }
 
   return <div ref={panel} className={'screen' + (big ? ' wide' : '')}>
@@ -59,7 +99,7 @@ const WaveBars = memo(function WaveBars({ waveform }: { waveform: number[] }) {
   })
 })
 
-function Waveform({ player, track }: { player: Player; track: Track }) {
+function Waveform({ player, track, passages }: { player: Player; track: Track; passages?: Passage[] }) {
   const [hover, setHover] = useState<number>()
   const { duration, waveform } = track
   const { time, loop } = player
@@ -70,6 +110,7 @@ function Waveform({ player, track }: { player: Player; track: Track }) {
       const b = event.currentTarget.getBoundingClientRect()
       setHover(Math.min(1, Math.max(0, (event.clientX - b.left) / b.width)) * duration)
     }} onPointerLeave={() => setHover(undefined)}>
+      {passages?.map(({ start, end }, i) => <i className="solo-zone" key={i} style={{ left: position(start), width: position(end - start) }} />)}
       <div className="peaks"><WaveBars waveform={waveform} /></div>
       <div className="peaks played" style={{ clipPath: `inset(0 calc(100% - ${head}) 0 0)` }}>
         <WaveBars waveform={waveform} />
@@ -95,15 +136,47 @@ function Metronome() {
 
 type Props = {
   player: Player; track: Track; bpm: number; beats: number
+  passages?: Passage[]
+  showSyncHelp: () => void
+  inTab: boolean; changeView: () => void
   prev: () => void; next: () => void; settings: () => void
 }
 
-export function Transport({ player, track, bpm, beats, prev, next, settings }: Props) {
-  const { loop, speed, playing, ready } = player
+export function Transport({ player, track, bpm, beats, prev, next, settings, passages, showSyncHelp, inTab, changeView }: Props) {
+  const { loop, speed, playing, ready, tab } = player
+  const syncId = track.kind === 'youtube' && tab.available ? track.videoId : undefined
+  const paired = tab.linked || tab.pending
   return <div className="transport">
     <div className="info">
-      {track.kind === 'demo' && <a className="artist" href="https://www.youtube.com/watch?v=MQPW9yAhIjc" target="_blank" rel="noreferrer">Wubaii</a>}
-      {track.kind === 'youtube' && <a className="artist" target="_blank" rel="noreferrer" href={'https://youtu.be/' + track.videoId}>YouTube</a>}
+      <div className={'track-source' + (track.kind === 'youtube' ? ' source-details' : '')}>
+        {track.kind === 'youtube' ? <>
+          <a className="artist" target="_blank" rel="noreferrer" href={'https://youtu.be/' + track.videoId}>YouTube</a>
+          {!player.fallback && <VideoDownload id={track.id} title={track.title} />}
+        </> : track.kind === 'demo' ?
+          <a className="artist" href="https://www.youtube.com/watch?v=MQPW9yAhIjc" target="_blank" rel="noreferrer">Wubaii</a> :
+          <span className="artist">Fichier local</span>}
+        {paired ? <span className="sync-status"><Link2 />
+          {tab.linked ? 'YouTube synchronisé' : 'Liaison YouTube'}</span> :
+          <button type="button" className="btn sync-tab" data-riffline-open={syncId}
+            data-start={player.time} onClick={syncId ? tab.open : showSyncHelp}
+            aria-haspopup={syncId ? undefined : 'dialog'}>
+            <Link2 />Synchroniser YouTube
+          </button>}
+        {!paired && track.kind !== 'audio' && <button type="button" className="btn split-toggle"
+          data-riffline-here={player.error && tab.canDock && track.kind === 'youtube' ? track.videoId : undefined}
+          data-start={player.time} disabled={!ready && !player.error && !inTab}
+          aria-pressed={inTab} onClick={changeView}
+          title={inTab ? 'Replacer la tablature sous la vidéo' : 'Vidéo et tablature dans le même onglet'}>
+          {inTab ? <AppWindow /> : <Columns2 />}{inTab ? 'Vue classique' : 'Vue fractionnée'}
+        </button>}
+        {track.kind === 'youtube' && <button type="button" className="btn window-toggle"
+          data-riffline-split={paired ? '' : syncId} data-start={player.time}
+          aria-pressed={tab.split} onClick={paired ? undefined : syncId ? tab.open : showSyncHelp}
+          title={tab.split ? 'Réunir les onglets' : 'Deux fenêtres'}>
+          <PanelsTopLeft />{tab.split ? 'Réunir les onglets' : paired ? 'Deux fenêtres' : null}
+        </button>}
+      </div>
+      {tab.layoutError && <p className="download-error" role="alert">{tab.layoutError}</p>}
       <h1 title={track.title}>{track.title}</h1>
       <div className="meta">
         <span><Guitar />{track.kind === 'demo' ? 'Guitare électrique' : 'Guitare'}</span>
@@ -113,7 +186,7 @@ export function Transport({ player, track, bpm, beats, prev, next, settings }: P
         <button onClick={settings} title="Modifier la mesure">{beats}/4</button>
       </div>
     </div>
-    <Waveform player={player} track={track} />
+    <Waveform player={player} track={track} passages={passages} />
     <div className="controls">
       <div className="main-controls">
         <button className="icon-btn skip" title="Mesure précédente (←)" onClick={prev} disabled={!ready}><SkipBack /></button>

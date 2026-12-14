@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import subprocess
+import tempfile
 import unittest
 import wave
 from pathlib import Path
@@ -45,6 +46,15 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     return job
                 await asyncio.sleep(.05)
 
+    async def stream(self, method, path, **kwargs):
+        # FileResponse uses a thread pool. Keep the ASGI loop ticking even
+        # in offline sandboxes where the thread wake-up socket is disabled.
+        async with asyncio.timeout(10):
+            request = asyncio.create_task(self.client.request(method, path, **kwargs))
+            while not request.done():
+                await asyncio.sleep(.01)
+            return await request
+
     async def test_real_audio_upload(self):
         files = {"file": ("Répétition.wav", phrase(), "audio/wav")}
         job = await self.poll(await self.client.post("/api/upload", files=files))
@@ -76,6 +86,78 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.status_code, 422)
         self.assertFalse(server.jobs)
 
+    async def test_download_requires_completed_youtube_job(self):
+        self.assertEqual((await self.client.post("/api/jobs/unknown/download")).status_code, 404)
+        for video_id, status, code in [(None, "done", 404), ("abcdefghijk", "error", 409),
+                                       ("abcdefghijk", "queued", 409)]:
+            job = server.Job(video_id, status=status)
+            server.jobs[job.id] = job
+            response = await self.client.post(f"/api/jobs/{job.id}/download")
+            self.assertEqual(response.status_code, code)
+
+    async def test_download_chooses_smaller_video_and_muxes_mp4(self):
+        # YouTube may serve an MPEG-TS stream even for an MP4 format.
+        video = subprocess.check_output([
+            server.get_ffmpeg_exe(), "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=s=128x72",
+            "-t", "3", "-c:v", "libx264", "-f", "mpegts", "-",
+        ])
+        workdirs = []
+        run = server.run
+
+        async def offline(*args, **kwargs):
+            if "yt_dlp" in args:
+                workdirs.append(Path(args[args.index("-o") + 1]).parent)
+                metadata = workdirs[-1] / "info.json"
+                metadata.write_text(json.dumps({
+                    "id": "abcdefghijk", "title": "Solo", "duration": 3,
+                    "formats": [
+                        {"ext": "wav", "vcodec": "none", "acodec": "pcm_s16le", "protocol": "data",
+                         "url": "data:audio/wav;base64," + base64.b64encode(phrase()).decode()},
+                        {"ext": "mp4", "vcodec": "avc1", "acodec": "none", "protocol": "data",
+                         "height": 720, "url": "data:video/mp2t;base64," + base64.b64encode(video).decode()},
+                        {"ext": "mp4", "vcodec": "avc1", "acodec": "none", "protocol": "data",
+                         "height": 1080, "filesize": server.MAX_BYTES, "url": "data:video/mp4,too-big"},
+                    ],
+                }))
+                args = (*args[:-1], "--load-info-json", str(metadata))
+            return await run(*args, **kwargs)
+
+        job = server.Job("abcdefghijk", status="done", result={"duration": 3})
+        server.jobs[job.id] = job
+        with patch.object(server, "run", offline):
+            response = await self.stream("POST", f"/api/jobs/{job.id}/download")
+        self.assertEqual(response.status_code, 200, response.content[:200])
+        self.assertEqual(response.headers["content-type"], "video/mp4")
+        self.assertIn("Riffline-abcdefghijk.mp4", response.headers["content-disposition"])
+        self.assertEqual(response.content[4:8], b"ftyp")
+        self.assertIn(b"avc1", response.content)
+        self.assertIn(b"mp4a", response.content)
+        self.assertEqual(len(workdirs), 2)
+        self.assertFalse(workdirs[0].exists())
+
+    async def test_download_limits_and_cleanup_on_error(self):
+        job = server.Job("abcdefghijk", status="done", result={"duration": 901})
+        server.jobs[job.id] = job
+        url = f"/api/jobs/{job.id}/download"
+        with patch.object(server, "youtube") as downloader:
+            self.assertEqual((await self.client.post(url)).json()["detail"], server.duration_error(901))
+            downloader.assert_not_awaited()
+        job.result["duration"] = 3
+        files = []
+
+        async def failure(video_id, source, **kwargs):
+            files.append(source)
+            source.write_bytes(b"partial")
+            if kwargs.get("video"):
+                raise server.MediaError(server.TOO_LARGE)
+
+        with patch.object(server, "youtube", failure):
+            result = await self.client.post(url)
+        self.assertEqual(result.status_code, 413)
+        self.assertEqual(result.json()["detail"], server.TOO_LARGE)
+        self.assertFalse(files[0].parent.exists())
+        self.assertEqual(job.status, "done")
+
     async def test_youtube_cache_and_cleanup(self):
         paths = []
         run = server.run
@@ -89,7 +171,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 paths.append(folder)
                 metadata = folder / "info.json"
                 metadata.write_text(json.dumps({
-                    "id": "abcdefghijk", "title": "Reprise — Étude", "duration": 3,
+                    "id": "abcdefghijk", "title": "Reprise — Étude", "duration": 757, "live_status": "not_live",
                     "ext": "wav", "vcodec": "none", "acodec": "pcm_s16le", "protocol": "data",
                     "url": "data:audio/wav;base64," + base64.b64encode(phrase()).decode(),
                 }))
@@ -106,6 +188,39 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             second = await self.client.post("/api/jobs", json=body)
             self.assertEqual(first.json(), second.json())
             self.assertEqual(len(paths), 1)
+
+    async def test_youtube_metadata_distinguishes_filter_reasons(self):
+        run = server.run
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        metadata = folder / "info.json"
+
+        async def offline(*args, **kwargs):
+            return await run(*args[:-1], "--load-info-json", str(metadata), **kwargs)
+
+        with patch.object(server, "run", offline):
+            for fields, reason in [
+                ({"duration": 973, "live_status": "not_live"}, "16 min 13 s"),
+                ({"live_status": "is_live"}, server.LIVE_ERROR),
+                ({"live_status": "is_upcoming"}, server.UPCOMING_ERROR),
+                ({"live_status": "not_live"}, server.UNKNOWN_DURATION),
+            ]:
+                metadata.write_text(json.dumps({
+                    "id": "abcdefghijk", "title": "Accords", "ext": "wav", "vcodec": "none",
+                    "acodec": "pcm_s16le", "protocol": "data", "url": "data:audio/wav,abc", **fields,
+                }))
+                with self.subTest(fields=fields), self.assertRaises(server.MediaError) as error:
+                    await server.youtube("abcdefghijk", folder / "song")
+                self.assertIn(reason, str(error.exception))
+                self.assertFalse((folder / "song").exists())
+
+        for output, reason in [
+            (b'', server.YOUTUBE_ERROR),
+            (b'meta:{"duration":757}\nformat:{"title":"Test","filesize":250000000}', server.TOO_LARGE),
+            (b'meta:{"duration":757}\nformat:{"title":"Test"}', server.YOUTUBE_ERROR),
+        ]:
+            with patch.object(server, "run", return_value=output), self.assertRaises(server.MediaError) as error:
+                await server.youtube("abcdefghijk", folder / "song")
+            self.assertEqual(str(error.exception), reason)
 
     async def test_cancel(self):
         started = asyncio.Event()
@@ -193,6 +308,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 started.set()
                 await resume.wait()
                 return b"[]"
+            if "backend.position_scan" in args:
+                return b"[]"
             return await run(*args, **kwargs)
 
         self.enterContext(patch.object(server, "run", offline))
@@ -207,7 +324,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(failure["result"])
         self.assertFalse(files_read[0].exists())
 
-    def stub_separator(self, *, incomplete=False, waiting=None):
+    def stub_separator(self, *, incomplete=False, waiting=None, silent=False, invalid_wave=False):
         run = server.run
         workdirs = []
 
@@ -218,7 +335,14 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             source, wav, folder = map(Path, args[-3:])
             workdirs.append(folder)
             self.assertEqual(source.read_bytes(), phrase())
-            wav.write_bytes(phrase(22050))
+            samples = phrase(22050)
+            wav.write_bytes(samples[:44] + bytes(len(samples) - 44) if silent else samples)
+            waveforms = {key: [0.2] * 512 for key in server.INSTRUMENTS}
+            if invalid_wave:
+                waveforms["bass"][0] = 2
+            (folder / "waveforms.json").write_text(json.dumps(waveforms))
+            for instrument in server.INSTRUMENTS:
+                (folder / f"{instrument}.mp3").write_bytes(instrument.encode())
             (folder / "guitar.mp3").write_bytes(b"0123456789")
             (folder / "private.mp3").write_bytes(b"do not serve")
             if not incomplete:
@@ -231,32 +355,27 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         return workdirs
 
     async def test_upload_stems_and_range(self):
-        async def read_stream(path, **kwargs):
-            # FileResponse uses a thread pool. Keep the ASGI loop ticking even
-            # in offline sandboxes where the thread wake-up socket is disabled.
-            async with asyncio.timeout(3):
-                request = asyncio.create_task(self.client.get(path, **kwargs))
-                while not request.done():
-                    await asyncio.sleep(.01)
-                return await request
-
         workdirs = self.stub_separator()
         response = await self.client.post("/api/upload?isolate=true", files={"file": ("x.wav", phrase())})
         job = await self.poll(response)
         self.assertEqual(job["status"], "done", job["error"])
-        self.assertEqual(set(job["result"]), {"title", "duration", "notes", "bpm", "waveform"})
+        self.assertEqual(set(job["result"]), {"title", "duration", "notes", "bpm", "waveform", "pitch", "stems"})
+        self.assertTrue(any(job["result"]["pitch"]["values"]))
+        self.assertEqual(set(job["result"]["stems"]), {"drums", "bass", "vocals", "piano", "other", "guitar"})
+        self.assertEqual(job["result"]["stems"]["guitar"], [0.2] * 512)
         self.assertFalse(workdirs[0].exists())
         job_id = response.json()["id"]
         retained = Path(server.jobs[job_id].stems.name)
-        self.assertEqual({p.name for p in retained.iterdir()}, {"guitar.mp3", "backing.mp3"})
+        self.assertEqual({p.name for p in retained.iterdir()}, {f"{name}.mp3" for name in server.STEMS})
         url = "/api/jobs/" + job_id
         self.assertEqual((await self.client.get(url + "/private.mp3")).status_code, 404)
-        partial = await read_stream(url + "/guitar.mp3", headers={"Range": "bytes=3-5"})
+        partial = await self.stream("GET", url + "/guitar.mp3", headers={"Range": "bytes=3-5"})
         self.assertEqual(partial.status_code, 206)
         self.assertEqual(partial.headers["content-range"], "bytes 3-5/10")
         self.assertEqual(partial.headers["content-type"], "audio/mpeg")
         self.assertEqual(partial.content, b"345")
-        self.assertEqual((await read_stream(url + "/backing.mp3")).content, b"backing")
+        for name in ("backing", "bass", "drums", "other", "vocals", "piano"):
+            self.assertEqual((await self.stream("GET", f"{url}/{name}.mp3")).content, name.encode())
         self.assertEqual((await self.client.delete(url)).status_code, 204)
         self.assertFalse(retained.exists())
         self.assertEqual((await self.client.get(url + "/backing.mp3")).status_code, 404)
@@ -297,6 +416,21 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(workdirs[0].exists())
         self.assertIsNone(server.jobs[response.json()["id"]].stems)
 
+    async def test_stems_do_not_require_guitar_notes(self):
+        self.stub_separator(silent=True)
+        response = await self.client.post("/api/upload?isolate=true", files={"file": ("x.wav", phrase())})
+        job = await self.poll(response)
+        self.assertEqual(job["status"], "done", job["error"])
+        self.assertEqual(job["result"]["notes"], [])
+        self.assertEqual(len(job["result"]["stems"]), 6)
+
+    async def test_reject_invalid_waveform(self):
+        workdirs = self.stub_separator(invalid_wave=True)
+        response = await self.client.post("/api/upload?isolate=true", files={"file": ("x.wav", phrase())})
+        job = await self.poll(response)
+        self.assertEqual(job["error"], server.SEPARATION_ERROR)
+        self.assertFalse(workdirs[0].exists())
+
     async def test_cancel_separation(self):
         waiting = asyncio.Event()
         workdirs = self.stub_separator(waiting=waiting)
@@ -305,5 +439,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         url = "/api/jobs/" + response.json()["id"]
         self.assertEqual((await self.client.get(url)).json()["status"], "separating")
         self.assertEqual((await self.client.get(url + "/guitar.mp3")).status_code, 404)
+        # A long-running separation must not block a subsequent ordinary track.
+        quick = await self.client.post("/api/upload", files={"file": ("y.wav", phrase())})
+        self.assertEqual((await asyncio.wait_for(self.poll(quick), 5))["status"], "done")
+        self.assertEqual((await self.client.get(url)).json()["status"], "separating")
         self.assertEqual((await self.client.delete(url)).status_code, 204)
         self.assertFalse(workdirs[0].exists())

@@ -49,3 +49,16 @@ test('playhead and seek use the same positions, including repeated frets', () =>
   for (let t = 4; t <= 6; t += 0.01) assert.ok(Math.abs(timeAt(xAt(t)) - t) < .001)
   assert.equal(layoutBar([], 4, 2, 200).timeAt(.5), 5)
 })
+
+test('text export keeps chord names aligned with grouped attacks and across bar lines', () => {
+  const bars = getBars([note(0), note(1, 0, 7), note(2, 0, 8)], 4, 2)
+  const chords = [
+    { name: 'F#maj7', time: .02, end: 1 }, { name: 'B', time: 1, end: 2 },
+    { name: 'Dm', time: 2, end: 3 },
+  ]
+  const text = exportText('Chords', bars, tunings[0].midi, 0, 120, 4, chords)
+  const [, , , , harmony, first] = text.split('\n')
+  assert.equal(harmony.indexOf('F#maj7'), first.indexOf('12'))
+  assert.equal(harmony.indexOf('B'), first.indexOf('7'))
+  assert.equal(harmony.indexOf('Dm'), first.indexOf('8'))
+})

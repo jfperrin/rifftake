@@ -33,7 +33,11 @@ export function suggestPassages(guitar: Note[], melody: Note[], duration: number
     const last = window.at(-1)!
     if (last.time - first.time > 4.5) continue
     const pitches = new Set(window.map(n => n.midi))
-    if (pitches.size < 3) continue
+    // Two clearly articulated bends can open a solo on just two pitches.
+    // Counting the intermediate semitones as attacks would hide that fact.
+    if (pitches.size < 3 && (pitches.size < 2 || window.filter(n =>
+      n.technique === 'bend' && (n.confidence ?? 0) >= .8 && n.bendEndTime !== undefined &&
+      n.targetMidi !== undefined && pitches.has(n.targetMidi)).length < 2)) continue
     const register = window.map(n => n.midi).sort((a, b) => a - b)
     const median = register[Math.floor(window.length / 2)]
     while (a < guitar.length && guitar[a].time < first.time - .05) a++

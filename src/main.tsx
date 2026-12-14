@@ -1,25 +1,29 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowRight, CircleHelp, Keyboard, LoaderCircle, Upload, X } from 'lucide-react'
+import { ArrowRight, CircleHelp, Download, Keyboard, LoaderCircle, Puzzle, Upload, X } from 'lucide-react'
 import '@fontsource-variable/manrope'
 import '@fontsource-variable/dm-sans'
 import '@fontsource/ibm-plex-mono/latin-500.css'
 import '@fontsource/ibm-plex-mono/latin-600.css'
 import './style.css'
 import { analyze, type Stage } from './api'
+import { detectChords } from './chords'
 import type { TabNote } from './fingering'
 import { getBars, label, tunings, youtubeId, type Track } from './music'
 import { PartControls, stages } from './PartControls'
 import { PassageEditor } from './PassageEditor'
 import { NoteEditor } from './NoteEditor'
-import { useParts } from './parts'
+import { parts, useParts } from './parts'
+import { bendAmount, slideDown } from './notation'
 import { Tablature, type Options } from './Tablature'
 import { Transport, Video } from './Player'
 import { usePlayer } from './usePlayer'
+import { useExtensionVersion } from './useYouTubeTab'
 import demoData from './demo.json'
 import demoNotes from './demo-notes.json'
+import demoPitch from './demo-pitch.json'
 
-const demo: Track = { ...demoData, kind: 'demo', notes: demoNotes, url: '/shimmer.webm' }
+const demo: Track = { ...demoData, kind: 'demo', notes: demoNotes, pitch: demoPitch, url: '/shimmer.webm' }
 
 function Modal({ heading, close, children }: { heading: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -48,11 +52,17 @@ const shortcuts = [
 
 function Help({ close }: { close: () => void }) {
   return <Modal heading="Prendre en main Riffline" close={close}>
-    <p>Collez le lien d’une vidéo YouTube publique ou importez un fichier que vous êtes autorisé à utiliser. Limites de 10 minutes et de 200 Mio.</p>
+    <p>Collez le lien d’une vidéo YouTube publique ou importez un fichier que vous êtes autorisé à utiliser. Limites de 15 minutes et de 200 Mio.</p>
+    <p>« Vue fractionnée » affiche la vidéo et la tablature côte à côte dans le même onglet. Si YouTube refuse le lecteur intégré, l’extension affiche la piste choisie directement sur YouTube. « Retour à Riffline » retrouve le mixeur à la position de lecture.</p>
+    <p>« Synchroniser YouTube » ouvre la vidéo avec la tablature en dessous. « Deux fenêtres » garde le mixeur dans une fenêtre séparée.</p>
     <p>Chaque chiffre indique la case à jouer, de la corde aiguë en haut à la plus grave en bas. Le 0 indique une corde à vide. Cliquez sur une note pour placer le lecteur à cet instant.</p>
-    <p>Choisissez « Tab de la vidéo » pour lire les six lignes en caractères blancs sur fond noir avec curseur rouge. Les autres pistes estiment le doigté à partir du son.</p>
-    <p>« Guitare solo » propose des passages à ajuster. Le volume et le bouton Isoler agissent sur toutes les guitares séparées du mix.</p>
-    <p><b>b</b> indique un bend, <b>h</b> un hammer-on, <b>p</b> un pull-off, <b>/</b> et <b>＼</b> un slide. Les gestes déduits du son restent approximatifs. Activez le crayon puis cliquez sur une note pour la corriger.</p>
+    <p>« Hauteur » suit le son dominant de la piste. Le vert indique les bends détectés. Un blanc signale une hauteur incertaine ou un silence. Cliquez sur la courbe pour réécouter un détail. La piste « Guitare solo » permet de mieux distinguer les bends du reste du mix.</p>
+    <p>« Cases vidéo » utilise la main visible ou les chiffres à l’écran pour choisir les cases de la piste actuelle. Cliquez à nouveau pour comparer avec le son seul. Survolez une case marquée d’un point ambré pour connaître sa source.</p>
+    <p>« Tab de la vidéo » lit directement les six lignes en caractères blancs sur fond noir avec curseur rouge. En l’absence de grille, Riffline cherche la main sur le manche.</p>
+    <p>« Mix complet » prépare six pistes en arrière-plan. Le haut-parleur coupe une piste et le casque permet d’en écouter une ou plusieurs ensemble. « Guitare solo » propose des passages à ajuster.</p>
+    <p>Les accords estimés apparaissent au-dessus des cordes. D désigne Ré majeur, Dm Ré mineur et D7 Ré septième. Le nom correspond au son entendu, même avec un capodastre. En mode solo, les accords proviennent du mix complet sur les passages sélectionnés. Cliquez sur un accord pour y revenir.</p>
+    <p>La flèche montante indique un bend, la flèche descendante son relâché. « ½ » vaut un demi-ton et « full » un ton. Les arcs H et P indiquent un hammer-on ou un pull-off. La diagonale indique un slide. Activez le crayon puis cliquez sur une note pour corriger l’estimation.</p>
+    <p>Le bouton MP4 enregistre une copie avec le son. Réservez-le aux vidéos que vous êtes autorisé à télécharger.</p>
     <h3><Keyboard /> Raccourcis</h3>
     {shortcuts.map(([key, text]) => <div key={key} className="shortcut"><span>{text}</span><kbd>{key}</kbd></div>)}
     <p className="credits">Démo tirée de <a href="https://www.youtube.com/watch?v=MQPW9yAhIjc" target="_blank" rel="noreferrer">Valhalla Shimmer TEST</a> de Wubaii
@@ -94,18 +104,98 @@ function Settings({ initial, value, close, apply }: {
   </Modal>
 }
 
-function Workspace({ track, busy, onHelp }: { track: Track; busy: boolean; onHelp: () => void }) {
-  const player = usePlayer(track, track.kind === 'demo' ? 22.83 : track.start ?? 0)
+function ExtensionSetup({ version, close }: { version: string; close: () => void }) {
+  const [firefox, setFirefox] = useState(() => /Firefox\//.test(navigator.userAgent))
+  return <Modal heading="Synchroniser YouTube" close={close}>
+    <div className="setup-sync">
+      {version && !needsUpdate(version) ? <strong>Extension Riffline détectée</strong> : <>
+        <strong>{version ? 'Mise à jour de l’extension disponible' : 'Extension Riffline non détectée'}</strong>
+        <p>Affichez la tablature et la courbe de hauteur dans l’onglet YouTube. Téléchargez le ZIP pour votre navigateur sur ordinateur.</p>
+        <div className="extension-files">
+          {['Chrome', 'Firefox'].map(browser => <a key={browser} href={'/Riffline-' + browser + '.zip'} download
+            className={(browser === 'Firefox') === firefox ? 'preferred' : ''}
+            aria-label={'Télécharger l’extension pour ' + browser + ' (ZIP)'} onClick={() => setFirefox(browser === 'Firefox')}>
+            <Download />{browser}<small>ZIP</small>
+          </a>)}
+        </div>
+        <details open={!firefox}>
+          <summary>Installer dans Chrome</summary>
+          <ol>
+            <li>Décompressez le ZIP dans un dossier à conserver.</li>
+            <li>Ouvrez <code>chrome://extensions</code> et activez le mode développeur.</li>
+            <li>Choisissez « Charger l’extension non empaquetée » puis le dossier qui contient <code>manifest.json</code>.</li>
+          </ol>
+        </details>
+        <details open={firefox}>
+          <summary>Installer dans Firefox</summary>
+          <ol>
+            <li>Ouvrez <code>about:debugging</code> puis « Ce Firefox ».</li>
+            <li>Cliquez sur « Charger un module complémentaire temporaire » et sélectionnez directement le ZIP.</li>
+          </ol>
+          <p>Ce module de test est à recharger après chaque redémarrage de Firefox.</p>
+        </details>
+        <p>Rechargez cette page après l’installation.</p>
+      </>}
+      <p>Transcrivez une vidéo, choisissez votre piste puis cliquez sur « Synchroniser YouTube » au-dessus du titre.</p>
+    </div>
+  </Modal>
+}
+
+function needsUpdate(version: string) {
+  return version === 'legacy' || /^1\.[012]\./.test(version)
+}
+
+function Workspace({ track, busy, onHelp, onSyncHelp }: {
+  track: Track; busy: boolean; onHelp: () => void; onSyncHelp: () => void
+}) {
   const initial = { tuning: 0, beats: 4, capo: 0, bpm: track.bpm, offset: 0 }
-  const [prefs, setPrefs] = useState(initial)
+  const [saved] = useState(() => {
+    if (track.kind !== 'youtube') return
+    try {
+      const state = JSON.parse(sessionStorage.getItem('riffline.return') || 'null')
+      sessionStorage.removeItem('riffline.return')
+      if (state?.id === track.videoId) return state as { prefs: Options; edits: Record<string, TabNote> }
+    } catch { /* Storage can be disabled. */ }
+  })
+  const [prefs, setPrefs] = useState(saved?.prefs ?? initial)
+  const [inTab, setInTab] = useState(false)
   const [settings, configure] = useState(false)
   const [passages, showPassages] = useState(false)
   const [editing, selectNote] = useState<TabNote>()
   const { tuning, capo, beats, bpm, offset } = prefs
   const seconds = beats * 60 / bpm
-  const selection = useParts(track, tuning, capo)
-  const { notes } = selection
+  const selection = useParts(track, tuning, capo, saved?.edits)
+  const { notes, pitch } = selection
+  const chords = useMemo(() => detectChords(selection.harmony, bpm), [selection.harmony, bpm])
+  const player = usePlayer(track, track.kind === 'demo' ? 22.83 : track.start ?? 0, notes, offset / 1000)
   const bars = useMemo(() => getBars(notes, track.duration, seconds), [notes, track, seconds])
+  const { send, pending, linked, split } = player.tab
+  const paired = pending || linked
+  const score = useMemo(() => ({
+    part: parts[selection.part], partId: selection.part, title: track.title, bpm,
+    duration: track.duration, seconds, beats, offset: offset / 1000,
+    strings: tunings[tuning].midi.map(label), chords, pitch,
+    bars: bars.map(bar => bar.map(n => ({
+      time: n.time, duration: n.duration, string: n.string, fret: n.fret, muted: n.muted,
+      midi: n.midi, technique: n.technique, down: n.technique === 'slide' ? slideDown(n) : undefined,
+      targetMidi: n.targetMidi, bendStartTime: n.bendStartTime, bendEndTime: n.bendEndTime,
+      releaseStartTime: n.releaseStartTime, releaseEndTime: n.releaseEndTime,
+      amount: bendAmount(n), release: n.releaseEndTime !== undefined || undefined,
+    }))),
+  }), [selection.part, track, bpm, seconds, beats, offset, tuning, chords, bars, pitch])
+  useEffect(() => {
+    if (paired) send('score', score)
+  }, [paired, send, score])
+  useEffect(() => { if (paired) setInTab(false) }, [paired])
+
+  function changeView() {
+    if (inTab || track.kind !== 'youtube' || !player.error) return setInTab(!inTab)
+    if (!player.tab.canDock) return onSyncHelp()
+    try {
+      sessionStorage.setItem('riffline.return', JSON.stringify({ id: track.videoId, prefs, edits: selection.edits }))
+    } catch { /* Navigation still works without local preferences. */ }
+    player.tab.openHere(score)
+  }
   const time = player.time - offset / 1000
   const seek = (t: number) => player.seek(t + offset / 1000)
   const prev = () => seek((Math.floor((time + 0.02) / seconds) - 1) * seconds)
@@ -137,15 +227,17 @@ function Workspace({ track, busy, onHelp }: { track: Track; busy: boolean; onHel
     return () => window.removeEventListener('keydown', keydown)
   })
   return <>
-    <section className="workspace" aria-label="Lecteur synchronisé">
+    <section className={'workspace' + (split ? ' side-by-side' : inTab ? ' in-tab' : '')} aria-label="Lecteur synchronisé">
       <Video track={track} player={player} />
       <Transport track={track} player={player} bpm={bpm} beats={beats} settings={openSettings} prev={prev} next={next}
+        inTab={inTab} changeView={changeView} showSyncHelp={onSyncHelp}
         passages={selection.part === 'lead' ? selection.ranges : undefined} />
     </section>
-    {track.kind !== 'demo' && <PartControls track={track} selection={selection} player={player}
+    {track.kind !== 'demo' && <PartControls track={track} selection={selection} player={player} compact={inTab || split}
       editRanges={() => { player.pause(); showPassages(true) }} time={time} seek={seek} />}
-    {!selection.stage && <Tablature key={selection.part} title={track.title} bars={bars} prefs={prefs} time={time}
+    {(!selection.stage || selection.part === selection.requested) && <Tablature key={selection.part} title={track.title} bars={bars} chords={chords} prefs={prefs} time={time}
       seek={seek} settings={openSettings} part={selection.part} ranges={selection.ranges}
+      pitch={pitch} guitarPitch={selection.guitarPitch}
       edit={note => { player.pause(); selectNote(note) }} />}
     {passages && <Modal heading="Passages de guitare solo" close={() => showPassages(false)}>
       <PassageEditor value={selection.ranges} defaults={selection.defaults} duration={track.duration}
@@ -153,7 +245,7 @@ function Workspace({ track, busy, onHelp }: { track: Track; busy: boolean; onHel
         apply={ranges => { selection.setRanges(ranges); showPassages(false) }} />
     </Modal>}
     {editing && <Modal heading="Corriger la note" close={() => selectNote(undefined)}>
-      <NoteEditor note={editing} tuning={tunings[tuning].midi} capo={capo}
+      <NoteEditor note={editing} tuning={tunings[tuning].midi} capo={capo} previous={notes.slice(0, notes.indexOf(editing)).reverse()}
         occupied={notes.filter(n => n !== editing && n.time === editing.time).map(n => n.string)}
         apply={note => { selection.edit(editing, note); selectNote(undefined) }} />
     </Modal>}
@@ -166,6 +258,8 @@ function App() {
   const [session, setSession] = useState(0)
   const [url, setUrl] = useState('')
   const [help, showHelp] = useState(false)
+  const [syncHelp, showSyncHelp] = useState(false)
+  const extension = useExtensionVersion()
   const [error, setError] = useState('')
   const [stage, progress] = useState<Stage>()
   const [drag, setDrag] = useState(false)
@@ -202,7 +296,9 @@ function App() {
       const result = await analyze(source, controller.signal, progress)
       if (controller.signal.aborted) return
       setSession(id => id + 1)
-      if (!video) history.replaceState(null, '', location.pathname)
+      // Reloading after enabling the companion extension should return to
+      // this same score. Never put a local file name in the URL.
+      if (!video) history.replaceState(null, '', location.pathname + (typeof source === 'string' ? '?v=' + source : ''))
       if (typeof source === 'string') setTrack({ ...result, kind: 'youtube', videoId: source,
         start: Math.max(0, Math.min(start, result.duration)) })
       else setTrack({
@@ -258,6 +354,9 @@ function App() {
             if (event.target.files?.[0]) void load(event.target.files[0])
             event.target.value = ''
           }} />
+          {(!extension || needsUpdate(extension)) && <button className="install-extension"
+            title="Télécharger l’extension Riffline" aria-label="Télécharger l’extension Riffline" aria-haspopup="dialog"
+            onClick={() => showSyncHelp(true)}><Puzzle /><span>{extension ? 'Mise à jour' : 'Extension'}</span></button>}
           <button className="import" title="Importer un fichier audio ou vidéo" disabled={!!stage} onClick={() => upload.current?.click()}><Upload />Importer</button>
           <button className="icon-btn" title="Aide et raccourcis" onClick={() => showHelp(true)}><CircleHelp /></button>
         </div>
@@ -266,11 +365,14 @@ function App() {
     <main>
       {error && <div role="alert" className="notice error"><span>{error}</span><button className="icon-btn" title="Fermer" onClick={() => setError('')}><X /></button></div>}
       {stage && <div role="status" className="notice"><LoaderCircle className="spin" />{stages[stage]}<button onClick={cancel}>Annuler</button></div>}
-      <Workspace key={track.kind === 'demo' ? 'demo' : session} track={track} busy={!!stage} onHelp={() => showHelp(true)} />
+      <Workspace key={track.kind === 'demo' ? 'demo' : session} track={track} busy={!!stage} onHelp={() => showHelp(true)} onSyncHelp={() => showSyncHelp(true)} />
     </main>
+    {syncHelp && <ExtensionSetup version={extension} close={() => showSyncHelp(false)} />}
     {help && <Help close={() => showHelp(false)} />}
     {drag && <div className="drop"><Upload />Déposer l’audio ou la vidéo</div>}
   </div>
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+const root = import.meta.hot?.data.root ?? createRoot(document.getElementById('root')!)
+import.meta.hot?.dispose(data => { data.root = root })
+root.render(<App />)

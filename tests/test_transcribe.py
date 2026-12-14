@@ -3,11 +3,13 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 import wave
 from pathlib import Path
 
 import numpy as np
 
+from backend import techniques
 from backend.transcribe import HOP, RATE, STEP, transcribe
 
 
@@ -73,6 +75,17 @@ class TranscribeTests(unittest.TestCase):
         result = analyze(np.zeros(RATE))
         self.assertEqual(result["waveform"], [0] * 1000)
         self.assertEqual(result["notes"], [])
+        self.assertEqual(result["pitch"]["values"], [0] * 101)
+
+    def test_pitch_curve_uses_the_same_analysis_and_audio_clock(self):
+        samples = plucks([(.35, 64), (.95, 67)])[:190 * techniques.HOP]
+        with patch.object(techniques, "_features", wraps=techniques._features) as features:
+            curve = analyze(samples)["pitch"]
+        features.assert_called_once()
+        self.assertEqual(len(curve["values"]), 190)
+        self.assertEqual(curve["step"], 220 / 22050)
+        values = [curve["values"][round(t / curve["step"])] for t in (0, .4, .8, 1., 1.5)]
+        self.assertEqual(values, [0, 640, 0, 670, 0])
 
     def test_empty_or_wrong_rate(self):
         with self.assertRaises(ValueError):

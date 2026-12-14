@@ -98,11 +98,98 @@ def _glides(pitch, clarity, level):
             yield float(i * DT), float(j * DT), source, target, round(float(confidence), 2)
 
 
-def _glide_notes(notes, pitch, clarity, level):
+def _sustained_rises(notes, pitch, clarity, level):
+    """Follow a fretted attack through slow changes separated by short plateaux."""
+    smooth = np.median(np.lib.stride_tricks.sliding_window_view(
+        np.pad(pitch, 2, mode="edge"), 5), axis=1)
+    floor = max(1e-5, np.percentile(level, 85) * .05)
+    # A pitch may be picked twice before the string is bent. Only the
+    # last attack can own the rise, even if the earlier note still rings.
+    following = {}
+    for note in reversed(notes):
+        source = note["midi"]
+        next_attack = following.get(source, float("inf"))
+        following[source] = note["time"]
+        if source < 52 or note["velocity"] < .4 or note.get("technique"):
+            continue
+        t = round(note["time"] / DT)
+        if t + 25 >= len(pitch):
+            continue
+        p = smooth[t:t + 140] - source
+        anchor = np.flatnonzero((abs(p[:12]) < .27) & (clarity[t:t + 12] > .43))
+        if len(anchor) < 3:
+            continue
+        # A bend can start after a held note. Require a real onset at its
+        # base and a rise before that note dies, even if the peak is absent
+        # from Basic Pitch's discrete note list.
+        base = anchor[0]
+        rise = np.flatnonzero(p[base:base + min(52, round(note["duration"] / DT) + 5)] >= .43)
+        if not len(rise):
+            continue
+        i = base + rise[0]
+        while i > base and p[i] > .13:
+            i -= 1
+        if i == base or next_attack <= (t + i) * DT + .055:
+            continue
+        # A stable landing must last at least 120 ms. Skip the first
+        # semitone of a whole-tone bend rather than declaring a new note.
+        for j in range(i + 12, min(i + 104, len(p) - 12)):
+            if p[j] < 1.55 or abs(p[j] - p[j-5]) < .08:
+                continue
+            plateau = p[j:j+13]
+            landing = np.median(plateau)
+            distance = round(landing)
+            if (not 2 <= distance <= 4 or abs(landing - distance) > .29 or
+                    abs(landing - p[j]) > .14 or np.ptp(plateau) > .38 or j-i < 6 * distance):
+                continue
+            ramp = p[i:j+1]
+            steps = np.diff(ramp)
+            strength = clarity[t+i:t+j]
+            volume = level[t+i:t+j+6]
+            # Reject jumps, repeated vibrato and separate attacks with gaps.
+            if (strength.mean() < .49 or (strength > .4).mean() < .9 or
+                    volume.min() < max(floor, volume.max() * .19) or
+                    steps.max() > .42 or steps.min() < -.24 or
+                    -steps[steps < 0].sum() > .25 * distance or
+                    np.count_nonzero(steps > .04) < 4 * distance or
+                    np.mean((ramp > .18) & (ramp < distance - .22)) < .55):
+                break
+            note.update(technique="bend", targetMidi=source + distance,
+                        bendStartTime=round(float((t+i) * DT), 3),
+                        bendEndTime=round(float((t+j) * DT), 3),
+                        confidence=round(min(.95, .5 + .6 * float(strength.mean())), 2))
+            break
+
+
+def _release(glides, start, stop, source, target, level, treble):
+    """A smooth return across the same interval, without a new pick attack."""
+    for down, end, high, low, confidence in glides:
+        if down - stop > .22:
+            break
+        if (down < stop or (high, low) != (target, source) or confidence < .73 or
+                not .06 <= end - down <= .34):
+            continue
+        i, j = round(start / DT), round(end / DT)
+        volume = level[i:j+1]
+        # A saturated guitar can have plenty of sustained treble. Look for
+        # a *new* broadband transient at the turn, relative to the ascent.
+        turn = round(stop / DT)
+        floor = max(.09 * volume.mean(), np.median(treble[i:turn]))
+        # A soft re-pick can increase the level abruptly without adding
+        # much high-frequency content. Compare with the preceding 30 ms.
+        renewed = np.any(volume[3:] > 1.55 * volume[:-3])
+        if renewed or volume.min() < .4 * volume.max() or np.max(treble[turn:j+1]) > 1.8 * floor:
+            continue
+        return round(down, 3), round(end, 3)
+
+
+def _glide_notes(notes, pitch, clarity, level, treble):
     times = np.array([n["time"] for n in notes])
-    for start, stop, source, target, confidence in sorted(_glides(pitch, clarity, level)):
+    glides = sorted(_glides(pitch, clarity, level))
+    absorbed = set()
+    for index, (start, stop, source, target, confidence) in enumerate(glides):
         lo, hi = np.searchsorted(times, (start - 1.6, stop + 0.08))
-        nearby = notes[lo:hi]
+        nearby = [n for n in notes[lo:hi] if id(n) not in absorbed]
         first = next((n for n in reversed(nearby) if n["midi"] == source
                       and n["time"] <= start + 0.055
                       and n["time"] + n["duration"] >= start - 0.065), None)
@@ -117,7 +204,9 @@ def _glide_notes(notes, pitch, clarity, level):
                 continue
             last.update(technique="slide", fromTime=first["time"], fromMidi=source, confidence=confidence)
             continue
-        if length < 0.065 or (distance == 1 and (not first or not last or length < 0.085)):
+        release = _release(glides[index+1:index+5], start, stop, source, target, level, treble)
+        if length < .06 or (not release and (length < .065 or
+                (distance == 1 and (not first or not last or length < .085)))):
             continue
         # The note model sometimes reports only the landing pitch, or each
         # semitone of one continuous bend as a separate attack.
@@ -132,8 +221,41 @@ def _glide_notes(notes, pitch, clarity, level):
             first["duration"] = round(first["duration"] + first["time"] - start, 3)
             first["time"] = round(start, 3)
         if not first.get("technique"):
-            first.update(technique="bend", targetMidi=target, bendEndTime=round(stop, 3), confidence=confidence)
+            first.update(technique="bend", targetMidi=target, bendStartTime=round(start, 3),
+                         bendEndTime=round(stop, 3), confidence=confidence)
+        if (release and first.get("technique") == "bend" and first.get("targetMidi") == target
+                and abs(first["bendEndTime"] - stop) < .09):
+            first.update(releaseStartTime=release[0], releaseEndTime=release[1])
+            # Keep genuine later attacks and simultaneous accompaniment.
+            for n in notes[lo:np.searchsorted(times, release[1])]:
+                if (n is not first and start + .01 <= n["time"] and not n.get("technique")
+                        and source <= n["midi"] <= target):
+                    absorbed.add(id(n))
+    if absorbed:
+        notes[:] = [n for n in notes if id(n) not in absorbed]
     notes.sort(key=lambda note: note["time"])
+
+
+def _bend_lengths(notes, pitch, clarity, level):
+    """Keep the peak ringing while the same harmonic series is still present."""
+    for i, note in enumerate(notes):
+        if note.get("technique") != "bend":
+            continue
+        release = note.get("releaseEndTime")
+        end = release or note["bendEndTime"]
+        if note["time"] + note["duration"] > end + .08:
+            continue
+        start = round(end / DT)
+        target = note["midi"] if release else note["targetMidi"]
+        limit = min(len(pitch), start + 350)
+        window = slice(start, limit)
+        voiced = ((abs(pitch[window] - target) < .69) & (clarity[window] > .4) &
+                  (level[window] > level[start] * .12))
+        stops = np.flatnonzero(np.convolve(voiced, np.ones(5), "valid") < 2)
+        stop = (start + stops[0] if len(stops) else limit - 1) * DT
+        if i + 1 < len(notes):
+            stop = min(stop, notes[i+1]["time"])
+        note["duration"] = max(note["duration"], round(float(stop - note["time"]), 3))
 
 
 def _legato(notes, pitch, clarity, level, treble):
@@ -185,10 +307,33 @@ def _legato(notes, pitch, clarity, level, treble):
                 break
 
 
-def annotate(samples: np.ndarray, notes: list[dict]):
-    """Enrich time-ordered Basic Pitch notes in place (22,050 Hz mono PCM)."""
-    if len(samples) < RATE // 10 or not notes:
-        return
+def _pitch_curve(pitch, clarity, level):
+    """Tenths of a MIDI semitone at i * DT seconds, with zero for gaps."""
+    floor = max(.01, np.percentile(level, 85) * .05)
+    voiced = (clarity >= .43) & (level >= floor)
+    # Keep only runs of at least three consistent frames. Retain the
+    # measured rise and release, without drawing through gaps or octave errors.
+    linked = voiced[:-1] & voiced[1:] & (abs(np.diff(pitch)) <= .8)
+    runs = linked[:-1] & linked[1:]
+    valid = np.zeros(len(pitch), dtype=bool)
+    valid[:-2] |= runs
+    valid[1:-1] |= runs
+    valid[2:] |= runs
+    values = np.where(valid, np.rint(pitch * 10), 0).astype(np.int16)
+    return {"step": DT, "values": values.tolist()}
+
+
+def annotate(samples: np.ndarray, notes: list[dict]) -> dict:
+    """Annotate notes in place and return the measured dominant pitch."""
+    if not len(samples):
+        return {"step": DT, "values": []}
     pitch, clarity, level, treble = _features(samples)
-    _glide_notes(notes, pitch, clarity, level)
-    _legato(notes, pitch, clarity, level, treble)
+    if len(samples) >= RATE // 10 and notes:
+        _sustained_rises(notes, pitch, clarity, level)
+        _glide_notes(notes, pitch, clarity, level, treble)
+        _bend_lengths(notes, pitch, clarity, level)
+        _legato(notes, pitch, clarity, level, treble)
+    # With centred FFT windows an exact multiple of HOP has one padded
+    # frame centred just past the last sample.
+    count = (len(samples) + HOP - 1) // HOP
+    return _pitch_curve(pitch[:count], clarity[:count], level[:count])

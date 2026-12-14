@@ -7,12 +7,16 @@
     "setup": "node scripts/setup.mjs",
     "dev": "concurrently --kill-others --names api,web \"npm run api\" \"vite\"",
     "api": ".venv/bin/python -m uvicorn backend.server:app --host 127.0.0.1 --port 8787",
+    "extensions": "python3 scripts/package_extensions.py",
+    "prebuild": "npm run extensions",
     "build": "tsc --noEmit && vite build",
     "start": "npm run api",
+    "preshare": "node scripts/setup.mjs --if-needed && npm run build",
+    "share": ".venv/bin/python -m uvicorn backend.server:app --host 0.0.0.0 --port 5173 --no-proxy-headers",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "test:api": ".venv/bin/python -m unittest discover -s tests",
     "prestart": "node scripts/setup.mjs --if-needed && npm run build",
-    "predev": "node scripts/setup.mjs --if-needed"
+    "predev": "node scripts/setup.mjs --if-needed && npm run extensions"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.2.5",

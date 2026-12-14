@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from backend.techniques import RATE, annotate
+from backend.techniques import HOP, RATE, _pitch_curve, annotate
 
 
 TIME = np.arange(RATE) / RATE
@@ -29,6 +29,76 @@ def passage(source, target, transition):
 
 
 class TechniqueTests(unittest.TestCase):
+    def test_measured_bend_and_release_survive_without_note_detections(self):
+        pitch = np.interp(TIME, [0, .18, .26, .32, .41, 1], [72, 72, 73.1, 73.1, 72, 72])
+        curve = annotate(synth(pitch), [])
+        self.assertEqual(curve["step"], HOP / RATE)
+        for time in (.14, .22, .29, .37, .44):
+            point = curve["values"][round(time / curve["step"])]
+            self.assertAlmostEqual(point / 10, pitch[round(time * RATE)], delta=.15)
+
+    def test_ambiguous_frames_and_brief_octave_errors_leave_real_gaps(self):
+        pitch = np.array([72.] * 17)
+        pitch[4:6] += 12
+        clarity = np.full(len(pitch), .65)
+        clarity[9] = .25
+        level = np.ones(len(pitch))
+        level[13] = .001
+        values = _pitch_curve(pitch, clarity, level)["values"]
+        self.assertEqual(values, [0 if i in (4, 5, 9, 13) else 720 for i in range(len(pitch))])
+
+    def test_slow_rise_does_not_require_a_second_attack_at_the_peak(self):
+        # A note detector reports only the first third of the sounding note.
+        pitch = 72 + 1.91 * np.clip((TIME - .24) / .56, 0, 1)
+        pitch += .045 * np.sin(TIME * 2 * np.pi * 11)
+        notes = [{"time": .04, "duration": .37, "midi": 72, "velocity": .64}]
+        annotate(synth(pitch), notes)
+        self.assertEqual(len(notes), 1)
+        bend = notes[0]
+        self.assertEqual((bend["midi"], bend.get("technique"), bend.get("targetMidi")), (72, "bend", 74))
+        self.assertAlmostEqual(bend["bendStartTime"], .24, delta=.07)
+        self.assertAlmostEqual(bend["bendEndTime"], .8, delta=.095)
+        self.assertGreater(bend["duration"], .85)
+        self.assertLessEqual(bend["time"] + bend["duration"], 1.)
+
+    def test_two_attacks_before_one_rise_only_bend_the_second(self):
+        pitch = 72 + 2 * np.clip((TIME - .26) / .14, 0, 1)
+        notes = [{"time": t, "duration": d, "midi": 72, "velocity": .7}
+                 for t, d in [(.04, .23), (.25, .16)]]
+        annotate(synth(pitch), notes)
+        self.assertEqual([n.get("technique") for n in notes], [None, "bend"])
+
+    def test_half_step_and_return_are_played_on_one_fret(self):
+        pitch = np.interp(TIME, [0, .18, .26, .32, .41, 1], [72, 72, 73.1, 73.1, 72, 72])
+        notes = [{"time": t, "duration": d, "midi": m, "velocity": .64}
+                 for t, d, m in [(.1, .12, 72), (.22, .21, 73), (.36, .2, 72), (.69, .2, 72)]]
+        annotate(synth(pitch), notes)
+        self.assertEqual([n["time"] for n in notes], [.1, .69])
+        self.assertEqual(notes[0]["technique"], "bend")
+        self.assertEqual(notes[0]["targetMidi"], 73)
+        self.assertAlmostEqual(notes[0]["releaseStartTime"], .32, delta=.035)
+        self.assertAlmostEqual(notes[0]["releaseEndTime"], .41, delta=.035)
+        self.assertLessEqual(notes[0]["duration"], .59)
+
+    def test_second_attack_on_bent_pitch_survives_the_return(self):
+        pitch = np.interp(TIME, [0, .15, .25, .375, .48, 1], [72, 72, 73, 73, 72, 72])
+        samples = synth(pitch)
+        # A soft-edged re-pick renews the amplitude without a treble click.
+        attack = .315
+        samples *= 1 + np.where(TIME >= attack, .9 * np.exp(-6 * (TIME - attack)), 0)
+        notes = [{"time": t, "duration": d, "midi": m, "velocity": v} for t, d, m, v in [
+            (.04, .16, 72, .69), (.2, .115, 73, .67), (attack, .125, 73, .86), (.44, .25, 72, .79)]]
+        annotate(samples, notes)
+        self.assertIn((attack, 73), [(n["time"], n["midi"]) for n in notes])
+
+    def test_distinct_chromatic_attacks_are_not_a_slow_bend(self):
+        samples = synth(np.where(TIME < .24, 72, np.where(TIME < .46, 73, 74)))
+        notes = [{"time": t, "duration": .22, "midi": m, "velocity": .65}
+                 for t, m in [(.02, 72), (.24, 73), (.46, 74)]]
+        annotate(samples, notes)
+        self.assertEqual(len(notes), 3)
+        self.assertFalse(any(n.get("technique") == "bend" for n in notes))
+
     def test_sustained_pitch_rise_is_a_bend(self):
         for target in (65, 66, 67):
             with self.subTest(target=target):

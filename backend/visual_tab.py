@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 from imageio_ffmpeg import get_ffmpeg_exe
+from backend.server import MAX_SECONDS
 
 WIDTH, HEIGHT, FPS = 960, 228, 15
 TUNING = (64, 59, 55, 50, 45, 40)
@@ -126,8 +127,9 @@ def _screens(path):
     # than retaining decoded video. FPS samples correspond to frame centres.
     command = [
         get_ffmpeg_exe(), '-nostdin', '-v', 'error', '-protocol_whitelist', 'file',
-        '-format_whitelist', FORMATS, '-i', str(Path(path).resolve()), '-map', '0:v:0',
-        '-an', '-t', '600', '-vf', f'fps={FPS},crop=iw:ih*0.42:0:ih*0.58,scale={WIDTH}:{HEIGHT}',
+        '-format_whitelist', FORMATS, '-t', str(MAX_SECONDS), '-i', str(Path(path).resolve()),
+        '-map', '0:v:0', '-an', '-t', str(MAX_SECONDS),
+        '-vf', f'fps={FPS},crop=iw:ih*0.42:0:ih*0.58,scale={WIDTH}:{HEIGHT}',
         '-pix_fmt', 'yuv420p', '-f', 'rawvideo', 'pipe:1',
     ]
     n = WIDTH * HEIGHT
@@ -151,7 +153,7 @@ def _screens(path):
                     continue
                 if points and (cursor < points[-1][1] - 35 or time - points[-1][0] > .45):
                     if sample and len(points) >= 5:
-                        yield *sample, np.asarray(points)
+                        yield (*sample, np.asarray(points))
                     points = []
                     sample = None
                 points.append((time, cursor))
@@ -159,7 +161,7 @@ def _screens(path):
                 if sample is None and (len(points) == 4 or len(points) % 8 == 0):
                     sample = _decode(frame[:n].reshape(HEIGHT, WIDTH))
             if sample and len(points) >= 5:
-                yield *sample, np.asarray(points)
+                yield (*sample, np.asarray(points))
             if proc.wait() != 0:
                 raise ValueError('Impossible de lire la vidéo.')
         finally:
@@ -211,6 +213,10 @@ def _notes(lines, xs, points):
     result = []
     for i, events in sorted(chords.items()):
         x = (xs[i] + xs[max(end for _, end in events) - 1]) / 2
+        # A clip can begin or end in the middle of a screen. Do not assign
+        # all skipped notes to the first or last frame of the clip.
+        if x < positions[0] - 1.25 * pitch or x > positions[-1] + .75 * pitch:
+            continue
         if x < positions[0] + .4 * pitch:
             start = times[0]
         else:

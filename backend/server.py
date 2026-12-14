@@ -17,25 +17,34 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from imageio_ffmpeg import get_ffmpeg_exe
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 200 * 1024**2
-MAX_SECONDS = 600
+MAX_SECONDS = 15 * 60
 IDLE_SECONDS = 3600
-STEMS = ("guitar", "backing")
+INSTRUMENTS = ("guitar", "drums", "bass", "other", "vocals", "piano")
+STEMS = (*INSTRUMENTS, "backing")
+LOCAL_INPUT = (
+    "-protocol_whitelist", "file",
+    "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,wav,mp3,flac,ogg,aac,aiff,avi,asf,mpeg,mpegts",
+)
 SEPARATION_ERROR = (
     "Impossible d’isoler la guitare. Vérifiez le modèle de séparation "
     "ou réessayez sans isoler la guitare."
 )
 TOO_LARGE = "Le fichier dépasse la limite de 200 Mio."
-TOO_LONG = "Choisissez un extrait de 10 minutes maximum."
+TOO_LONG = "Choisissez un extrait de 15 minutes maximum."
+LIVE_ERROR = "Les diffusions en direct ne sont pas prises en charge. Attendez la publication de la rediffusion."
+UPCOMING_ERROR = "Cette diffusion n’a pas encore commencé."
+UNKNOWN_DURATION = "YouTube n’a pas fourni la durée de cette vidéo. Vous pouvez importer son fichier."
 YOUTUBE_ERROR = (
     "Impossible de récupérer le son sur YouTube. Vérifiez que la vidéo est publique "
     "ou importez directement votre fichier audio ou vidéo."
 )
 VIDEO_ERROR = "Impossible de récupérer les images sur YouTube. Importez directement la vidéo."
 NO_TAB = (
-    "Aucune tablature reconnue à l’écran. Essayez une vidéo avec six lignes bien visibles "
+    "Aucune tablature ni position fiable sur le manche. Essayez un plan rapproché en HD "
     "ou choisissez la transcription audio."
 )
 
@@ -76,6 +85,8 @@ def keep_alive(job: Job):
 async def lifespan(app: FastAPI):
     # Avoid loading several copies of the transcription model at once.
     app.state.slot = asyncio.Lock()
+    app.state.separation = asyncio.Lock()
+    app.state.download = asyncio.Lock()
     yield
     pending = [job.task for job in jobs.values() if job.task and not job.task.done()]
     for task in pending:
@@ -115,7 +126,7 @@ class MediaError(Exception):
     """An error that can be presented as-is to the guitarist."""
 
 
-async def run(*args: str, timeout: int, failure: str) -> bytes:
+async def run(*args: str, timeout: int, failure: str, exit_errors: dict[int, str] | None = None) -> bytes:
     process = await asyncio.create_subprocess_exec(
         *args, cwd=ROOT, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
@@ -127,41 +138,112 @@ async def run(*args: str, timeout: int, failure: str) -> bytes:
             process.kill()
             await process.wait()
     if process.returncode != 0:
-        raise MediaError(failure)
+        raise MediaError((exit_errors or {}).get(process.returncode, failure))
     return output
 
 
-async def youtube(video_id: str, source: Path, *, video: bool = False, budget: int = MAX_BYTES) -> str:
+def duration_error(duration: float) -> str:
+    minutes, seconds = divmod(round(duration), 60)
+    return f"Cette vidéo dure {minutes} min {seconds:02d} s. {TOO_LONG}"
+
+
+async def youtube(
+    video_id: str, source: Path, *, video: bool = False, budget: int = MAX_BYTES,
+    max_height: int = 1080,
+) -> str:
     # Construct the URL here; no arbitrary host, path, or CLI options from clients.
     selector = "bestaudio/best"
     if video:
-        selector = "bestvideo[height<=1080][ext=mp4]/bestvideo[height<=1080]/best[height<=1080]"
+        # Skip known oversized streams before ranking the remaining resolutions.
+        limits = f"[height<={max_height}][filesize<=?{budget}][filesize_approx<=?{budget}]"
+        selector = "/".join((
+            f"bestvideo{limits}[ext=mp4][vcodec^=avc1]", f"bestvideo{limits}[ext=mp4]",
+            f"best{limits}[ext=mp4]", f"bestvideo{limits}", f"best{limits}",
+        ))
+    failure = VIDEO_ERROR if video else YOUTUBE_ERROR
+    # Print metadata before the match filter runs. A filtered stream can
+    # otherwise look like a successful command with empty output.
     output = await run(
         sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist", "--no-plugin-dirs",
         "--no-cache-dir", "--no-warnings", "--no-progress", "--no-simulate",
         "--js-runtimes", "node", "--socket-timeout", "12", "--retries", "1",
         "--fragment-retries", "1", "--extractor-retries", "1",
-        "--max-filesize", str(budget), "--match-filter", f"!is_live & duration <= {MAX_SECONDS}",
-        "--print", "before_dl:%(title)j", "-f", selector, "-o", str(source),
+        "--max-filesize", str(budget), "--match-filter",
+        f"!is_live & live_status!=?is_upcoming & duration <= {MAX_SECONDS}",
+        "--print", "pre_process:meta:%(.{duration,live_status,is_live})j",
+        "--print", "before_dl:format:%(.{title,filesize,filesize_approx})j",
+        "-f", selector, "-o", str(source),
         f"https://www.youtube.com/watch?v={video_id}",
-        timeout=300 if video else 120, failure=VIDEO_ERROR if video else YOUTUBE_ERROR,
+        timeout=300 if video else 120, failure=failure,
     )
-    if not output.strip():
-        raise MediaError(f"Les directs ne sont pas pris en charge. {TOO_LONG}")
-    if not source.is_file() or source.stat().st_size > budget:
+    fields = {}
+    for line in output.splitlines():
+        key, _, value = line.partition(b":")
+        if key in {b"meta", b"format"}:
+            fields[key] = json.loads(value)
+    if b"meta" not in fields:
+        raise MediaError(failure)
+    meta = fields[b"meta"]
+    if meta.get("is_live") or meta.get("live_status") == "is_live":
+        raise MediaError(LIVE_ERROR)
+    if meta.get("live_status") == "is_upcoming":
+        raise MediaError(UPCOMING_ERROR)
+    if not meta.get("duration"):
+        raise MediaError(UNKNOWN_DURATION)
+    if meta["duration"] > MAX_SECONDS:
+        raise MediaError(duration_error(meta["duration"]))
+    selected = fields.get(b"format", {})
+    size = selected.get("filesize") or selected.get("filesize_approx") or 0
+    if (source.stat().st_size if source.is_file() else size) > budget:
         raise MediaError(TOO_LARGE)
-    return json.loads(output)
+    if not source.is_file() or not selected.get("title"):
+        raise MediaError(failure)
+    return selected["title"]
 
 
 async def convert(source: Path, wav: Path):
     # No playlists, external references or network access in the decoder.
     await run(
-        get_ffmpeg_exe(), "-nostdin", "-v", "error", "-protocol_whitelist", "file",
-        "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,wav,mp3,flac,ogg,aac,aiff,avi,asf,mpeg,mpegts",
+        get_ffmpeg_exe(), "-nostdin", "-v", "error", *LOCAL_INPUT,
         "-i", str(source), "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "22050",
         "-t", str(MAX_SECONDS + 1), "-c:a", "pcm_s16le", str(wav),
         timeout=60, failure="Piste audio illisible ou absente. Essayez un fichier MP3, WAV, MP4 ou WebM.",
     )
+
+
+async def make_mp4(video_id: str, duration: float, folder: Path) -> Path:
+    if not 0 < duration <= MAX_SECONDS:
+        raise MediaError(duration_error(duration))
+    sound = folder / "sound.media"
+    output = folder / "video.mp4"
+    await youtube(video_id, sound)
+    # Reserve room for AAC at 160 kb/s and MP4 container overhead.
+    budget = MAX_BYTES - max(sound.stat().st_size, int(duration * 20_000)) - 512 * 1024
+    if budget <= 0:
+        raise MediaError(TOO_LARGE)
+    for height in (1080, 720, 480):
+        picture = folder / f"picture-{height}.media"
+        try:
+            await youtube(video_id, picture, video=True, budget=budget, max_height=height)
+        except MediaError as exc:
+            # Fragmented streams do not always declare their size in advance.
+            if str(exc) != TOO_LARGE or height == 480:
+                raise
+            picture.unlink(missing_ok=True)
+            continue
+        await run(
+            get_ffmpeg_exe(), "-nostdin", "-v", "error", *LOCAL_INPUT, "-i", str(picture),
+            *LOCAL_INPUT, "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
+            "-t", str(MAX_SECONDS), str(output),
+            timeout=180, failure="Impossible d’assembler cette vidéo en MP4.",
+        )
+        picture.unlink()
+        if output.stat().st_size <= MAX_BYTES:
+            sound.unlink()
+            return output
+        output.unlink()
+    raise MediaError(TOO_LARGE)
 
 
 def validate_wav(wav: Path):
@@ -172,8 +254,26 @@ def validate_wav(wav: Path):
             raise MediaError("La piste audio est vide.")
 
 
+def read_waveforms(folder: Path) -> dict:
+    path = folder / "waveforms.json"
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 256 * 1024:
+        raise MediaError(SEPARATION_ERROR)
+    try:
+        data = json.loads(path.read_bytes())
+    except ValueError as exc:
+        raise MediaError(SEPARATION_ERROR) from exc
+    if not isinstance(data, dict) or set(data) != set(INSTRUMENTS):
+        raise MediaError(SEPARATION_ERROR)
+    for samples in data.values():
+        if not isinstance(samples, list) or len(samples) != 512 or not all(
+            type(value) in (float, int) and 0 <= value <= 1 for value in samples
+        ):
+            raise MediaError(SEPARATION_ERROR)
+    return data
+
+
 def save_stems(folder: Path) -> TemporaryDirectory:
-    # Only the two playable files may survive cleanup of the work directory.
+    # Only the allowlisted MP3s survive cleanup of the work directory.
     directory = TemporaryDirectory(prefix="riffline-audio-")
     try:
         for stem in STEMS:
@@ -189,7 +289,7 @@ def save_stems(folder: Path) -> TemporaryDirectory:
 
 async def analyze(job: Job, source: Path, title: str):
     try:
-        async with app.state.slot:
+        async with (app.state.separation if job.isolate else app.state.slot):
             job.status = "extracting"
             if job.video_id:
                 title = await youtube(job.video_id, source)
@@ -201,7 +301,7 @@ async def analyze(job: Job, source: Path, title: str):
                 job.status = "separating"
                 await run(
                     sys.executable, "-m", "backend.separate", str(source), str(wav), str(source.parent),
-                    timeout=1800, failure=SEPARATION_ERROR,
+                    timeout=1800, failure=SEPARATION_ERROR, exit_errors={3: TOO_LONG},
                 )
             else:
                 await convert(source, wav)
@@ -226,12 +326,23 @@ async def analyze(job: Job, source: Path, title: str):
                     sys.executable, "-m", "backend.visual_tab", str(source),
                     timeout=1800, failure="Lecture de la tablature impossible. Vérifiez la piste vidéo.",
                 ))
-                if not isinstance(notes, list) or not notes:
-                    raise MediaError(NO_TAB)
-                result["notes"] = notes
-            elif not result["notes"]:
+                if notes:
+                    result["notes"] = notes
+                else:
+                    # The audio still determines the pitches. The video only
+                    # narrows down the playable area of the neck.
+                    job.status = "locating"
+                    positions = json.loads(await run(
+                        sys.executable, "-m", "backend.position_scan", str(source),
+                        timeout=1200, failure="Impossible de repérer les cases sur le manche.",
+                    ))
+                    if not positions or not result["notes"]:
+                        raise MediaError(NO_TAB)
+                    result["positions"] = positions
+            elif not job.isolate and not result["notes"]:
                 raise MediaError("Aucune note détectée. Essayez un passage où la guitare est plus audible.")
             if job.isolate:
+                result["stems"] = read_waveforms(source.parent)
                 job.stems = save_stems(source.parent)
             job.result = {"title": title, **result}
             job.status = "done"
@@ -317,6 +428,34 @@ async def status(job_id: str):
     if job.expiry:
         keep_alive(job)
     return {"status": job.status, "result": job.result, "error": job.error}
+
+
+@app.post("/api/jobs/{job_id}/download")
+async def download(job_id: str):
+    job = jobs.get(job_id)
+    if not job or not job.video_id:
+        raise HTTPException(404, "Analyse YouTube introuvable ou expirée.")
+    if job.status != "done" or not job.result:
+        raise HTTPException(409, "La transcription doit être terminée avant le téléchargement.")
+    if app.state.download.locked():
+        raise HTTPException(429, "Une vidéo est déjà en préparation. Réessayez dans un instant.")
+    keep_alive(job)
+    directory = TemporaryDirectory(prefix="riffline-download-")
+    try:
+        async with app.state.download:
+            output = await make_mp4(job.video_id, job.result["duration"], Path(directory.name))
+        return FileResponse(
+            output, filename=f"Riffline-{job.video_id}.mp4", media_type="video/mp4",
+            headers={"Cache-Control": "private, no-store"},
+            background=BackgroundTask(directory.cleanup),
+        )
+    except BaseException as exc:
+        directory.cleanup()
+        if isinstance(exc, MediaError):
+            raise HTTPException(413 if str(exc) == TOO_LARGE else 422, str(exc)) from exc
+        if isinstance(exc, TimeoutError):
+            raise HTTPException(504, "La préparation de la vidéo a pris trop de temps.") from exc
+        raise
 
 
 @app.api_route("/api/jobs/{job_id}/{stem}.mp3", methods=["GET", "HEAD"])

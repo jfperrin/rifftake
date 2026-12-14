@@ -1,6 +1,6 @@
 import type { Score } from './music'
 
-export type Stage = 'uploading' | 'queued' | 'extracting' | 'transcribing' | 'separating' | 'reading'
+export type Stage = 'uploading' | 'queued' | 'extracting' | 'transcribing' | 'separating' | 'reading' | 'locating'
 type Job = { status: Stage | 'error' | 'done'; result?: Score; error?: string }
 
 async function request<T>(url: string, signal: AbortSignal, init?: RequestInit): Promise<T> {
@@ -31,7 +31,9 @@ export async function analyze(source: string | File, signal: AbortSignal, progre
       const job = await request<Job>(url, signal)
       if (job.status === 'error') throw new Error(job.error || 'Impossible de transcrire cet extrait.')
       if (job.status === 'done') {
-        if (!job.result?.notes?.length) throw new Error('Aucune note de guitare détectée dans cet extrait.')
+        if (!job.result || (!job.result.notes.length && !job.result.stems)) {
+          throw new Error('Aucune note de guitare détectée dans cet extrait.')
+        }
         return { ...job.result, id }
       }
       progress(job.status)

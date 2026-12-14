@@ -1,4 +1,7 @@
-import type { Note, TabNote } from './fingering.ts'
+import type { Note, TabNote, Position } from './fingering.ts'
+import type { Waveforms } from './mix.ts'
+import type { Chord } from './chords.ts'
+import type { Pitch } from './pitch.ts'
 
 export const techniques = { bend: 'Bend', hammer: 'Hammer-on', pull: 'Pull-off', slide: 'Slide' }
 
@@ -7,7 +10,8 @@ export function fretText(n: TabNote) {
   if (n.label) return n.label
   const fret = String(n.fret)
   switch (n.technique) {
-    case 'bend': return fret + 'b'
+    case 'bend': return n.releaseEndTime !== undefined && n.targetMidi !== undefined ?
+      fret + 'b' + (n.fret + n.targetMidi - n.midi) + 'r' + fret : fret + 'b'
     case 'hammer': return 'h' + fret
     case 'pull': return 'p' + fret
     case 'slide': return ((n.fromMidi ?? n.midi) > n.midi ? '\\' : '/') + fret
@@ -21,6 +25,9 @@ export type Score = {
   bpm: number
   waveform: number[]
   notes: Note[]
+  pitch?: Pitch
+  positions?: Position[]
+  stems?: Waveforms
 }
 
 export type Track = Score & { file?: File; start?: number } & ({
@@ -29,6 +36,7 @@ export type Track = Score & { file?: File; start?: number } & ({
 } | {
   kind: 'youtube'
   videoId: string
+  id: string
 })
 
 export const tunings = [
@@ -112,28 +120,45 @@ export function layoutBar(notes: TabNote[], start: number, seconds: number, widt
   }
 }
 
-export function exportText(title: string, bars: TabNote[][], tuning: number[], capo: number, bpm: number, beats: number) {
+// A picked chord may begin a few milliseconds after the first attack that
+// the fretboard layout grouped into a column. Use that same printed column.
+export function chordColumn(times: number[], time: number) {
+  return times.find(t => time >= t && time - t <= .04) ?? time
+}
+
+export function exportText(title: string, bars: TabNote[][], tuning: number[], capo: number, bpm: number, beats: number,
+  chords: Chord[] = []) {
   const lines = [title, `${bpm} BPM · ${beats}/4 · Capodastre ${capo}`, '']
+  const seconds = beats * 60 / bpm
   for (let i = 0; i < bars.length; i += 4) {
     const strings = tuning.map((midi, n) => label(midi, n).padStart(2) + '|')
     let heading = '   '
+    let harmony = '   '
     for (const [k, bar] of bars.slice(i, i + 4).entries()) {
       const index = i + k
-      const times = [...new Set(bar.map(note => note.time))]
+      const attacks = [...new Set(bar.map(note => note.time))]
+      const names = new Map(chords.filter(c => Math.floor(c.time / seconds) === index)
+        .map(c => [chordColumn(attacks, c.time), c.name]))
+      const times = [...new Set([...attacks, ...names.keys()])].sort((a, b) => a - b)
       const count = Math.max(16, times.length)
-      const width = Math.max(3, ...bar.map(n => fretText(n).length + 1))
+      const width = Math.max(3, ...bar.map(n => fretText(n).length + 1), ...[...names.values()].map(s => s.length + 1))
       const rows = strings.map(() => Array<string>(count).fill('-'.repeat(width)))
+      const labels = Array<string>(count).fill(' '.repeat(width))
       let last = -1
       times.forEach((time, j) => {
         const col = Math.min(count - times.length + j,
           Math.max(last + 1, Math.round((time * bpm / (beats * 60) - index) * count)))
         for (const n of bar) if (n.time === time) rows[n.string][col] = fretText(n).padEnd(width, '-')
+        labels[col] = (names.get(time) ?? '').padEnd(width)
         last = col
       })
       rows.forEach((row, s) => { strings[s] += '-' + row.join('') + '-|' })
       heading += String(index + 1).padEnd(count * width + 3)
+      harmony += ' ' + labels.join('') + '  '
     }
-    lines.push(heading.trimEnd(), ...strings, '')
+    lines.push(heading.trimEnd())
+    if (harmony.trim()) lines.push(harmony.trimEnd())
+    lines.push(...strings, '')
   }
   return lines.join('\n')
 }

@@ -1,25 +1,66 @@
-import { useEffect, useRef, useState } from 'react'
-import { Guitar, Headphones, LoaderCircle, Volume2, VolumeX } from 'lucide-react'
+import { useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
+import { AudioLines, ChevronDown, Drum, Guitar, Headphones, Layers3, LoaderCircle, MicVocal, Piano,
+  RotateCcw, SlidersVertical, Volume2, VolumeX } from 'lucide-react'
+import { defaultMix, gain, modified, stems, updateMix, waveformPath, type Stem, type Waveforms } from './mix'
+import { clock } from './music'
 import type { Player } from './usePlayer'
 
-export function Mixer({ id, player }: { id: string; player: Player }) {
-  const guitar = useRef<HTMLAudioElement>(null)
-  const backing = useRef<HTMLAudioElement>(null)
-  const [level, setLevel] = useState(100)
-  const [alone, setAlone] = useState(false)
+const instruments = {
+  guitar: { label: 'Guitare', suffix: 'les guitares', color: '#bfea71', Icon: Guitar },
+  vocals: { label: 'Voix', suffix: 'la voix', color: '#bea0f5', Icon: MicVocal },
+  bass: { label: 'Basse', suffix: 'la basse', color: '#84c5ff', Icon: AudioLines },
+  drums: { label: 'Batterie', suffix: 'la batterie', color: '#ffac79', Icon: Drum },
+  piano: { label: 'Piano', suffix: 'le piano', color: '#74d9c4', Icon: Piano },
+  other: { label: 'Autres', suffix: 'les autres instruments', color: '#e992b3', Icon: Layers3 },
+}
+
+function StemWave({ peaks, name, player, duration }: {
+  peaks: number[]; name: string; player: Player; duration: number
+}) {
+  const d = useMemo(() => waveformPath(peaks), [peaks])
+  const position = 100 * player.time / duration
+  return <div className="stem-wave">
+    <svg viewBox="0 0 512 40" preserveAspectRatio="none" aria-hidden="true">
+      <path d={d} opacity={.48} />
+      <path d={d} style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }} />
+    </svg>
+    <i style={{ left: position + '%' }} />
+    <input type="range" min={0} step={.01} max={duration} value={player.time} disabled={!player.ready}
+      aria-label={'Position sur la piste ' + name} aria-valuetext={clock(player.time)}
+      onChange={event => player.seek(+event.target.value)} />
+  </div>
+}
+
+type Props = { id: string; waveforms: Waveforms; player: Player; duration: number; expanded: boolean }
+
+export function Mixer({ id, waveforms, player, duration, expanded }: Props) {
+  const audio = useRef<Partial<Record<Stem, HTMLAudioElement | null>>>({})
+  const [mix, dispatch] = useReducer(updateMix, undefined, defaultMix)
+  const [open, setOpen] = useState(expanded)
   const [error, setError] = useState(false)
   const [loaded, setLoaded] = useState(false)
-  const last = useRef(100)
-  const active = !error && loaded && (alone || level < 100)
-  const { local, youtube, speed, playing, time, volume, ready } = player
+  const changed = modified(mix)
+  const { local, youtube, speed, playing, time, volume, ready, practice, stemClock } = player
+  const { linked, muted: remoteMuted, send } = player.tab
+  const active = !error && loaded && !practice && (changed || !!stemClock)
+  useEffect(() => setOpen(expanded), [expanded])
 
   function checkReady() {
-    if (guitar.current?.readyState && backing.current?.readyState) setLoaded(true)
+    if (stems.every(key => audio.current[key]?.readyState)) setLoaded(true)
   }
 
-  // At 100% use the original soundtrack. Never double the native audio.
+  useEffect(() => {
+    if (error && stemClock) player.listenToStems(null)
+  }, [error, stemClock])
+
+  // Leave the native soundtrack intact until the first adjustment.
   useEffect(() => {
     if (!active || !ready) return
+    if (linked) {
+      const restore = remoteMuted.current
+      send('mute', true)
+      return () => send('mute', restore)
+    }
     const video = local.current
     const yt = youtube.current
     const wasMuted = video?.muted ?? yt?.isMuted()
@@ -29,60 +70,90 @@ export function Mixer({ id, player }: { id: string; player: Player }) {
       if (video) video.muted = !!wasMuted
       if (!wasMuted && yt && youtube.current === yt) yt.unMute()
     }
-  }, [active, ready, local, youtube])
+  }, [active, ready, local, youtube, linked, remoteMuted, send])
 
-  // Video stays the master clock, including when seeking in the YouTube iframe.
+  // Keep even silent channels running so solo/mute are immediate during playback.
   useEffect(() => {
-    const strings = guitar.current!
-    const band = backing.current!
-    if (!active || !ready || !playing) {
-      strings.pause()
-      band.pause()
-      return
-    }
-    const gain = (youtube.current?.getVolume() ?? volume * 100) / 100
-    strings.volume = gain * (alone ? 1 : level / 100)
-    band.volume = alone ? 0 : gain
-    for (const stem of [strings, band]) {
+    const master = (youtube.current?.getVolume() ?? volume * 100) / 100
+    const reference = stemClock?.currentTime ?? local.current?.currentTime ?? time
+    for (const key of stems) {
+      const stem = audio.current[key]
+      if (!stem) continue
+      if (!active || !ready) {
+        stem.pause()
+        continue
+      }
+      stem.volume = master * gain(mix, key)
       if (stem.playbackRate !== speed) stem.playbackRate = speed
-      if (stem.paused || Math.abs(stem.currentTime - time) > .115) stem.currentTime = time
-      if (stem.paused && !stem.ended) {
+      const tolerance = stem.paused ? .01 : local.current || stemClock ? .04 : .1
+      if (stem !== stemClock && (!playing || !stem.seeking) && Math.abs(stem.currentTime - reference) > tolerance) {
+        stem.currentTime = reference
+      }
+      if (!playing) stem.pause()
+      else if (stem.paused && !stem.ended) {
         void stem.play().catch(e => { if (e.name !== 'AbortError') setError(true) })
       }
     }
-  }, [active, ready, playing, speed, time, level, volume, alone, youtube])
+  }, [active, ready, playing, speed, time, volume, mix, youtube, stemClock, local])
 
   useEffect(() => {
-    const tracks = [guitar.current!, backing.current!]
-    return () => { for (const stem of tracks) stem.pause() }
+    const tracks = Object.values(audio.current)
+    return () => { for (const stem of tracks) stem?.pause() }
   }, [])
 
-  const toggle = () => {
-    if (level > 0) last.current = level
-    setLevel(level ? 0 : last.current)
-    setAlone(false)
-  }
-  return <div className="mixer">
-    <audio ref={guitar} preload="auto" src={`/api/jobs/${id}/guitar.mp3`} onLoadedMetadata={checkReady} onError={() => setError(true)} />
-    <audio ref={backing} preload="auto" src={`/api/jobs/${id}/backing.mp3`} onLoadedMetadata={checkReady} onError={() => setError(true)} />
-    {error ? <span role="alert">Pistes indisponibles. Relancez l’analyse.</span> : <>
-      <button className="icon-btn" disabled={!loaded} title={level ? 'Couper les guitares' : 'Rétablir les guitares'} onClick={toggle}>
-        {!loaded ? <LoaderCircle className="spin" /> : level || alone ? <Volume2 /> : <VolumeX />}
+  function controls(key: Stem, compact = false) {
+    const { level, muted, solo } = mix[key]
+    const { suffix, label } = instruments[key]
+    return <>
+      <button className="icon-btn mute" disabled={!loaded} aria-pressed={muted}
+        title={(muted ? 'Rétablir ' : 'Couper ') + suffix} onClick={() => dispatch({ action: 'mute', id: key })}>
+        {muted ? <VolumeX /> : <Volume2 />}
       </button>
-      <label className="guitar-gain">Guitare
-        <input aria-label="Volume de la guitare" type="range" min="0" max="100" step="1"
-          disabled={!loaded} value={alone ? 100 : level} onChange={event => {
-            setAlone(false)
-            setLevel(+event.target.value)
-          }} />
-        <output className="mono">{alone ? 100 : level}%</output>
+      <label className="guitar-gain">{compact && label}
+        <input aria-label={key === 'guitar' ? 'Volume de la guitare' : 'Volume · ' + label}
+          type="range" min="0" max="100" step="1" disabled={!loaded} value={level}
+          onChange={event => dispatch({ action: 'level', id: key, level: +event.target.value })} />
+        <output className="mono">{level}%</output>
       </label>
-      <button className={'btn listen' + (alone ? ' on' : '')} title="Écouter uniquement les guitares"
-        aria-pressed={alone} onClick={() => setAlone(!alone)} disabled={!loaded}><Headphones />Isoler</button>
-    </>}
-  </div>
+      <button className={(compact ? 'btn listen' : 'icon-btn solo') + (solo ? ' on' : '')}
+        title={'Écouter uniquement ' + suffix} aria-pressed={solo} disabled={!loaded}
+        onClick={() => dispatch({ action: 'solo', id: key })}><Headphones />{compact && 'Isoler'}</button>
+    </>
+  }
+
+  return <>
+    {stems.map(key => <audio key={key} ref={el => { audio.current[key] = el }} preload="auto"
+      src={`/api/jobs/${id}/${key}.mp3`} onLoadedMetadata={checkReady} onError={() => setError(true)} />)}
+    <div className="mixer">
+      {error ? <span role="alert">Son des pistes indisponible. Relancez l’analyse.</span> : <>
+        {player.stalled && !player.fallback && loaded && <span className="wait-youtube" role="status">YouTube tarde à démarrer.</span>}
+        {!linked && !player.tab.pending && (player.fallback || youtube.current) && <button className={'btn prepare' + (player.stalled && !player.fallback ? ' alternative' : '')} disabled={!loaded}
+          onClick={() => player.listenToStems(stemClock ? null : audio.current.guitar!)}>
+          <Headphones />{stemClock ? player.error ? 'Revenir à la tablature' : 'Revenir à la vidéo'
+            : player.fallback ? 'Écouter les pistes' : 'Audio seul'}
+        </button>}
+        {!open && <div className="quick-mix">{controls('guitar', true)}</div>}
+        {changed && <button className="icon-btn" title="Réinitialiser le mix" onClick={() => dispatch({ action: 'reset' })}>
+          <RotateCcw /></button>}
+        <button className="btn prepare expand-mix" aria-expanded={open} aria-controls="channels"
+          onClick={() => setOpen(!open)}>{loaded ? <SlidersVertical /> : <LoaderCircle className="spin" />}
+          6 pistes<ChevronDown className="caret" /></button>
+      </>}
+    </div>
+    {!error && open && <div id="channels" className="channels" role="group" aria-label="Mixeur six pistes">
+      {stems.map(key => {
+        const { Icon, label, color } = instruments[key]
+        return <div className={'channel' + (gain(mix, key) === 0 ? ' silent' : '')} key={key}
+          style={{ '--channel': color } as CSSProperties} role="group" aria-label={label}>
+          <span className="instrument"><Icon />{label}</span>
+          <StemWave peaks={waveforms[key]} name={label} player={player} duration={duration} />
+          {controls(key)}
+        </div>
+      })}
+    </div>}
+  </>
 }
 
 export function Prepare({ onClick }: { onClick: () => void }) {
-  return <button className="btn prepare" onClick={onClick}><Guitar />Séparer les guitares</button>
+  return <button className="btn prepare" onClick={onClick}><SlidersVertical />Séparer les 6 pistes</button>
 }
