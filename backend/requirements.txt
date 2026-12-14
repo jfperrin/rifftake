@@ -1,0 +1,7 @@
+-r requirements-audio.txt
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+python-multipart>=0.0.26,<1
+imageio-ffmpeg>=0.6,<1
+yt-dlp[default]>=2026.3.17
+httpx>=0.28,<1
