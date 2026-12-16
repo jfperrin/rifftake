@@ -295,7 +295,7 @@ def read_waveforms(folder: Path) -> dict:
 
 def save_stems(folder: Path) -> TemporaryDirectory:
     # Only the allowlisted MP3s survive cleanup of the work directory.
-    directory = TemporaryDirectory(prefix="riffline-audio-")
+    directory = TemporaryDirectory(prefix="rifftake-audio-")
     try:
         for stem in STEMS:
             path = folder / f"{stem}.mp3"
@@ -404,7 +404,7 @@ async def submit(
         raise HTTPException(429, "Quatre analyses sont déjà en cours. Réessayez dans un instant.")
     if len(jobs) >= 16:
         discard(min((job for job in jobs.values() if job.expiry), key=lambda j: j.expiry.when()))
-    directory = TemporaryDirectory(prefix="riffline-")
+    directory = TemporaryDirectory(prefix="rifftake-")
     source = Path(directory.name) / "source.media"
     job = Job(video_id, isolate, visual)
     jobs[job.id] = job
@@ -547,7 +547,7 @@ def local_browser(request: Request) -> bool:
 
 async def review_images(job: Job, video: UploadFile | None, start: float, end: float, times: list[float]):
     # Keep neither the uploaded original nor a copy of the YouTube stream.
-    with TemporaryDirectory(prefix="riffline-frames-") as folder:
+    with TemporaryDirectory(prefix="rifftake-frames-") as folder:
         source = Path(folder) / "source.media"
         if job.video_id:
             await youtube(job.video_id, source, video=True, max_height=720)
@@ -628,7 +628,7 @@ def prepared_review(job_id: str, token: str) -> review.Review:
 async def review_archive(job_id: str, token: str):
     prepared = prepared_review(job_id, token)
     return Response(prepared.archive(), media_type="application/zip", headers={
-        **PRIVATE, "Content-Disposition": f'attachment; filename="Riffline-mesure-{prepared.measure}.zip"',
+        **PRIVATE, "Content-Disposition": f'attachment; filename="RiffTake-mesure-{prepared.measure}.zip"',
     })
 
 
@@ -661,12 +661,12 @@ async def download(job_id: str):
     if app.state.download.locked():
         raise HTTPException(429, "Une vidéo est déjà en préparation. Réessayez dans un instant.")
     keep_alive(job)
-    directory = TemporaryDirectory(prefix="riffline-download-")
+    directory = TemporaryDirectory(prefix="rifftake-download-")
     try:
         async with app.state.download:
             output = await make_mp4(job.video_id, job.result["duration"], Path(directory.name))
         return FileResponse(
-            output, filename=f"Riffline-{job.video_id}.mp4", media_type="video/mp4",
+            output, filename=f"RiffTake-{job.video_id}.mp4", media_type="video/mp4",
             headers={"Cache-Control": "private, no-store"},
             background=BackgroundTask(directory.cleanup),
         )

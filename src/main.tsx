@@ -9,7 +9,7 @@ import './style.css'
 import { analyze, type Stage } from './api'
 import { detectChords } from './chords'
 import type { TabNote } from './fingering'
-import { bassTuning, getBars, label, rifflineLink, tunings, youtubeId, type Track } from './music'
+import { bassTuning, getBars, label, riffTakeLink, tunings, youtubeId, type Track } from './music'
 import { PartControls, stages } from './PartControls'
 import { PassageEditor } from './PassageEditor'
 import { NoteEditor } from './NoteEditor'
@@ -54,17 +54,17 @@ const shortcuts = [
 ]
 
 function Help({ close }: { close: () => void }) {
-  return <Modal heading="Prendre en main Riffline" close={close}>
+  return <Modal heading="Prendre en main RiffTake" close={close}>
     <p>Collez le lien d’une vidéo YouTube publique ou importez un fichier que vous êtes autorisé à utiliser. Limites de 15 minutes et de 200 Mio.</p>
-    <p>« Vue fractionnée » affiche la vidéo et la tablature côte à côte dans le même onglet. Si YouTube refuse le lecteur intégré, l’extension affiche la piste choisie directement sur YouTube. « Retour à Riffline » retrouve le mixeur à la position de lecture.</p>
+    <p>« Vue fractionnée » affiche la vidéo et la tablature côte à côte dans le même onglet. Si YouTube refuse le lecteur intégré, l’extension affiche la piste choisie directement sur YouTube. « Retour à RiffTake » retrouve le mixeur à la position de lecture.</p>
     <p>« Synchroniser YouTube » ouvre la vidéo avec la tablature en dessous. « Deux fenêtres » garde le mixeur dans une fenêtre séparée.</p>
     <p>Chaque chiffre indique la case à jouer, de la corde aiguë en haut à la plus grave en bas. Le 0 indique une corde à vide. Cliquez sur une note pour placer le lecteur à cet instant.</p>
     <p>Si la tablature est en retard, cliquez sur le signe − de « Décalage ». Si elle est en avance, cliquez sur +. La valeur centrale remet le décalage à zéro. Le réglage est mémorisé par vidéo YouTube dans ce navigateur.</p>
     <p>« Hauteur » suit le son dominant de la guitare ou de la basse. Le vert indique les bends détectés. Un blanc signale une hauteur incertaine ou un silence. Cliquez sur la courbe pour réécouter un détail. La piste « Guitare solo » permet de mieux distinguer les bends du reste du mix.</p>
-    <p>« Paroles » transcrit la piste Voix sur le serveur Riffline. Cliquez sur un mot pour le réécouter ou sur la prochaine ligne pour rejoindre la reprise du chant. Comme les cases, les paroles et leurs minutages sont estimés.</p>
+    <p>« Paroles » transcrit la piste Voix sur le serveur RiffTake. Cliquez sur un mot pour le réécouter ou sur la prochaine ligne pour rejoindre la reprise du chant. Comme les cases, les paroles et leurs minutages sont estimés.</p>
     <p>« Cases vidéo » utilise la main visible ou les chiffres à l’écran pour choisir les cases de la piste actuelle. Cliquez à nouveau pour comparer avec le son seul. Survolez une case marquée d’un point ambré pour connaître sa source.</p>
     <p>« Affiner avec Astra » prépare une mesure de guitare pour ChatGPT. Écoutez l’extrait, vérifiez les images éventuelles, puis choisissez le ZIP ou l’envoi à l’API OpenAI depuis le poste hôte. Cet envoi est facturé séparément. Vous décidez des corrections à appliquer.</p>
-    <p>« Tab de la vidéo » lit directement les six lignes en caractères blancs sur fond noir avec curseur rouge. En l’absence de grille, Riffline cherche la main sur le manche.</p>
+    <p>« Tab de la vidéo » lit directement les six lignes en caractères blancs sur fond noir avec curseur rouge. En l’absence de grille, RiffTake cherche la main sur le manche.</p>
     <p>Choisissez les guitares isolées, un solo, la basse ou le piano. Le haut-parleur coupe une piste et le casque permet d’en écouter une ou plusieurs ensemble. « Guitare solo » propose des passages à ajuster.</p>
     <p>La basse utilise quatre cordes, Mi La Ré Sol. Au piano, les notes aiguës sont en haut. La longueur de chaque barre indique sa durée. Les touches jouées s’allument ensemble. Cliquez sur une note pour revenir à son début.</p>
     <p>Les accords estimés apparaissent au-dessus des notes. D désigne Ré majeur, Dm Ré mineur et D7 Ré septième. Le nom correspond au son entendu, même avec un capodastre. Pour le solo et la basse, les accords sont estimés à partir de l’accompagnement. Cliquez sur un accord pour y revenir.</p>
@@ -118,11 +118,11 @@ function ExtensionSetup({ version, close }: { version: string; close: () => void
   const [firefox, setFirefox] = useState(() => /Firefox\//.test(navigator.userAgent))
   return <Modal heading="Synchroniser YouTube" close={close}>
     <div className="setup-sync">
-      {version && !needsUpdate(version) ? <strong>Extension Riffline détectée</strong> : <>
-        <strong>{version ? 'Mise à jour de l’extension disponible' : 'Extension Riffline non détectée'}</strong>
+      {version && !needsUpdate(version) ? <strong>Extension RiffTake détectée</strong> : <>
+        <strong>{version ? 'Mise à jour de l’extension disponible' : 'Extension RiffTake non détectée'}</strong>
         <p>L’extension affiche la partition et les paroles activées à côté du lecteur dans le même onglet YouTube.</p>
         <div className="extension-files">
-          {['Chrome', 'Firefox'].map(browser => <a key={browser} href={'/Riffline-' + browser + '.zip'} download
+          {['Chrome', 'Firefox'].map(browser => <a key={browser} href={'/RiffTake-' + browser + '.zip'} download
             className={(browser === 'Firefox') === firefox ? 'preferred' : ''}
             aria-label={'Télécharger l’extension pour ' + browser + ' (ZIP)'} onClick={() => setFirefox(browser === 'Firefox')}>
             <Download /><span>Télécharger pour {browser}</span><small>ZIP</small>
@@ -339,10 +339,10 @@ function App() {
 
   async function load(file?: File, video?: string, start = 0) {
     if (pending.current) return
-    const shared = !file && !video ? rifflineLink(url, location.origin) : undefined
+    const shared = !file && !video ? riffTakeLink(url, location.origin) : undefined
     const source = file ?? shared?.id ?? youtubeId(video ?? url)
     if (!source) {
-      setError('Collez un lien YouTube valide ou une adresse de partition Riffline.')
+      setError('Collez un lien YouTube valide ou une adresse de partition RiffTake.')
       link.current?.focus()
       return
     }
@@ -397,14 +397,14 @@ function App() {
       <div className="top">
         <button className="brand" title="Revenir à la démo" onClick={() => {
           cancel(); setError(''); setUrl(''); setTrack(demo); history.replaceState(null, '', location.pathname)
-        }}><img width={38} height={35} src="/riff.svg" alt="" />Riffline</button>
+        }}><img width={38} height={35} src="/riff.svg" alt="" />RiffTake</button>
         <form className="source" onSubmit={event => { event.preventDefault(); void load() }}>
           <div className="url">
             <svg className="yt" viewBox="0 0 28 20" fill="none" aria-hidden="true">
               <rect x="0" y="0" width="28" height="20" rx="5.6" fill="#ff343e" />
               <path d="M11.5 5.7v8.6l7.2-4.3z" fill="#fff" />
             </svg>
-            <input ref={link} aria-label="Lien YouTube" placeholder="Lien YouTube ou Riffline…" value={url}
+            <input ref={link} aria-label="Lien YouTube" placeholder="Lien YouTube ou RiffTake…" value={url}
               spellCheck="false" autoComplete="off" disabled={!!stage} inputMode="url"
               onChange={event => { setUrl(event.target.value); setError('') }} />
             {url && !stage && <button className="icon-btn" type="button" title="Effacer" onClick={() => {
@@ -419,7 +419,7 @@ function App() {
             event.target.value = ''
           }} />
           {(!extension || needsUpdate(extension)) && <button className="install-extension"
-            title="Télécharger l’extension Riffline" aria-label="Télécharger l’extension Riffline" aria-haspopup="dialog"
+            title="Télécharger l’extension RiffTake" aria-label="Télécharger l’extension RiffTake" aria-haspopup="dialog"
             onClick={() => showSyncHelp(true)}><Puzzle /><span>{extension ? 'Mise à jour' : 'Extension'}</span></button>}
           <button className="import" title="Importer un fichier audio ou vidéo" disabled={!!stage} onClick={() => upload.current?.click()}><Upload />Importer</button>
           <button className="icon-btn" title="Aide et raccourcis" onClick={() => showHelp(true)}><CircleHelp /></button>

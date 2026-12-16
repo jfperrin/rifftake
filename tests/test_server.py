@@ -142,7 +142,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             response = await self.stream("POST", f"/api/jobs/{job.id}/download")
         self.assertEqual(response.status_code, 200, response.content[:200])
         self.assertEqual(response.headers["content-type"], "video/mp4")
-        self.assertIn("Riffline-abcdefghijk.mp4", response.headers["content-disposition"])
+        self.assertIn("RiffTake-abcdefghijk.mp4", response.headers["content-disposition"])
         self.assertEqual(response.content[4:8], b"ftyp")
         self.assertIn(b"avc1", response.content)
         self.assertIn(b"mp4a", response.content)

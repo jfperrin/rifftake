@@ -8,7 +8,7 @@ const senderOrigin = sender => sender.origin ?? (sender.url && new URL(sender.ur
 // Firefox resolves script paths to absolute moz-extension URLs.
 const localHosts = api.runtime.getManifest().content_scripts
   .find(script => script.js?.some(src => src === 'local.js' || src.endsWith('/local.js')))?.include_globs ?? []
-const isRiffline = origin => localHosts.includes(origin + '/*')
+const isRiffTake = origin => localHosts.includes(origin + '/*')
 const isTime = value => Number.isFinite(value) && value >= 0 && value <= 900
 const isOffset = value => Number.isInteger(value) && Math.abs(value) <= 5000
 
@@ -33,7 +33,7 @@ async function sameTab(message, sender) {
   const sheet = sheetKey(id), time = timeKey(id), offset = offsetKey(id)
   const { type, videoId, score, start } = message
   if (type === 'open-here') {
-    if (!isRiffline(senderOrigin(sender)) || !/^[\w-]{11}$/.test(videoId) ||
+    if (!isRiffTake(senderOrigin(sender)) || !/^[\w-]{11}$/.test(videoId) ||
         !isTime(start) || !isScore(score)) return false
     const ms = Math.round((score.offset || 0) * 1000)
     if (!isOffset(ms)) return false
@@ -72,7 +72,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
 api.runtime.onConnect.addListener(local => {
   const sender = local.sender
   if (local.name !== 'riffline' || !sender?.tab || sender.frameId !== 0 ||
-      !isRiffline(senderOrigin(sender))) {
+      !isRiffTake(senderOrigin(sender))) {
     local.disconnect()
     return
   }
@@ -214,12 +214,12 @@ api.runtime.onConnect.addListener(local => {
     videoId = message.videoId
     start = message.start
     const url = 'https://www.youtube.com/watch?v=' + videoId + '&t=' + Math.floor(start) + 's'
-    // A direct split must keep Riffline visible while Chrome detaches the
+    // A direct split must keep RiffTake visible while Chrome detaches the
     // new tab, and keep it active when the two tabs are reunited.
     api.tabs.create({ url, openerTabId: localId, active: !message.bounds }).then(tab => {
       if (stopped) return
       tabId = tab.id
-      layout = createRifflineSplit(localId, tabId, setLayout)
+      layout = createRiffTakeSplit(localId, tabId, setLayout)
       if (message.bounds) layout.toggle(message.bounds)
       reconnect()
     }).catch(close)

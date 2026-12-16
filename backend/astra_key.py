@@ -10,7 +10,12 @@ from pathlib import Path
 
 
 def key_path() -> Path:
-    return Path.home() / ".config" / "riffline" / "openai.key"
+    config = Path.home() / ".config"
+    current = config / "rifftake" / "openai.key"
+    previous = config / "riffline" / "openai.key"
+    if not current.exists() and previous.exists():
+        return previous
+    return current
 
 
 def api_key() -> str:
@@ -41,7 +46,7 @@ def save_key(value: str):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Gérer la clé OpenAI de Riffline sur ce poste.")
+    parser = argparse.ArgumentParser(description="Gérer la clé OpenAI de RiffTake sur ce poste.")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--remove", action="store_true", help="Supprimer la clé enregistrée dans le fichier local")
     group.add_argument("--status", action="store_true", help="Vérifier la présence d’une clé sans contacter OpenAI")
@@ -54,7 +59,7 @@ def main():
         print("Fichier local supprimé. Pour révoquer la clé, utilisez le tableau de bord OpenAI.")
     else:
         if not sys.stdin.isatty():
-            sys.exit("Utilisez un terminal interactif sur le poste qui héberge Riffline.")
+            sys.exit("Utilisez un terminal interactif sur le poste qui héberge RiffTake.")
         try:
             save_key(getpass.getpass("Collez votre clé API OpenAI (saisie invisible), puis appuyez sur Entrée : ").strip())
         except (KeyboardInterrupt, EOFError):

@@ -1,4 +1,4 @@
-"""Test the unpacked extension against a local Riffline and a simulated YouTube tab.
+"""Test the unpacked extension against a local RiffTake and a simulated YouTube tab.
 Set CHROMIUM to the full Chromium binary, not chrome-headless-shell.
 """
 import json
@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = os.getenv("RIFFLINE_URL", "http://127.0.0.1:5173")
+APP = os.getenv("RIFFTAKE_URL") or os.getenv("RIFFLINE_URL", "http://127.0.0.1:5173")
 VIDEO = "6iJ-4WolLD0"
 SCORE = json.loads((ROOT / "src/demo.json").read_text())
 SCORE["notes"] = json.loads((ROOT / "src/demo-notes.json").read_text())
@@ -178,7 +178,7 @@ def check_deferred_play(context, app):
     app.wait_for_function("Number(document.querySelector('.waveform input').value) > .5")
     watch.close()
     expect(mode).to_have_text("Tablature synthétisée")
-    print("Extension OK · démarrage depuis Riffline sans données vidéo préchargées")
+    print("Extension OK · démarrage depuis RiffTake sans données vidéo préchargées")
 
 
 def expect_bar(sheet, seconds):
@@ -403,7 +403,7 @@ def check_lyrics(context, app):
     click_sheet_button(context, app, "le")
     expect_lyrics(app, phrase, "le")
     with app.expect_request(lambda r: r.is_navigation_request() and r.url.startswith(APP + "/")) as back:
-        click_sheet_button(context, app, "Retour à Riffline")
+        click_sheet_button(context, app, "Retour à RiffTake")
     assert parse_qs(urlsplit(back.value.url).query)["paroles"] == ["1"]
     app.wait_for_url(f"{APP}/*")
     expect(toggle).to_have_attribute("aria-pressed", "true")
@@ -512,7 +512,7 @@ def check_instruments(context, app):
     expect(app.locator("video")).to_have_js_property("currentTime", 6.55)
     expect(app.locator("#riffline-sheet")).to_have_attribute("data-pitch-note", "28")
     expect_lyrics(app, "Une", "Une")
-    click_sheet_button(context, app, "Retour à Riffline")
+    click_sheet_button(context, app, "Retour à RiffTake")
     app.wait_for_url(f"{APP}/*")
     assert parse_qs(urlsplit(app.url).query)["piste"] == ["bass"]
     expect(part).to_have_value("bass")
@@ -526,7 +526,7 @@ def check_instruments(context, app):
     click_sheet_button(context, app, "Sol4")
     expect_lyrics(app, "Note", "Note")
     expect_piano(app, {"Do4", "Sol4"})
-    click_sheet_button(context, app, "Retour à Riffline")
+    click_sheet_button(context, app, "Retour à RiffTake")
     app.wait_for_url(f"{APP}/*")
     assert parse_qs(urlsplit(app.url).query)["piste"] == ["piano"]
     expect(part).to_have_value("piano")
@@ -625,7 +625,7 @@ def check_one_tab(context, app):
     expect_bar(sheet, 12)
     assert context.pages == [app]
     with app.expect_request(lambda r: r.is_navigation_request() and r.url.startswith(APP + "/")) as back:
-        click_sheet_button(context, app, "Retour à Riffline")
+        click_sheet_button(context, app, "Retour à RiffTake")
     query = parse_qs(urlsplit(back.value.url).query)
     assert query["decalage"] == ["-100"] and "paroles" not in query
     app.wait_for_url(f"{APP}/*")
@@ -718,7 +718,7 @@ def check_video_positions(app):
     app.wait_for_url(f"https://www.youtube.com/watch?v={VIDEO}*")
     expect(app.locator("#riffline-sheet[data-ready=true]")).to_be_visible()
     click_sheet_button(app.context, app, "Retarder la tablature de 50 ms")
-    click_sheet_button(app.context, app, "Retour à Riffline")
+    click_sheet_button(app.context, app, "Retour à RiffTake")
     app.wait_for_url(f"{APP}/*")
     assert parse_qs(urlsplit(app.url).query)["cases"] == ["video"]
     expect(toggle).to_have_attribute("aria-pressed", "true")
@@ -795,7 +795,7 @@ with TemporaryDirectory() as profile, TemporaryDirectory() as unpacked, sync_pla
         app.goto(f"{APP}/?v={VIDEO}&piste=mix")
         expect(app.get_by_label("Piste de tablature")).to_have_value("guitar")
         expect(app.get_by_label("Piste de tablature").locator('option[value="mix"]')).to_have_count(0)
-        expect(app.locator("html")).to_have_attribute("data-riffline-version", "1.6.0")
+        expect(app.locator("html")).to_have_attribute("data-riffline-version", "1.6.1")
         expect(app.locator(".install-extension")).to_have_count(0)
         check_blocked(context, app)
         check_deferred_play(context, app)

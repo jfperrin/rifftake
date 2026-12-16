@@ -8,7 +8,7 @@ const hints = {
   loading: 'Onglet ouvert. En attente du lecteur vidéo…',
   player: 'Le lecteur attend le démarrage de la vidéo.',
   ad: 'La tablature reprendra après la publicité.',
-  access: 'L’extension ne répond pas sur YouTube. Dans ' + (/Firefox\//.test(navigator.userAgent) ? 'about:addons' : 'chrome://extensions') + ', vérifiez que Riffline est autorisé sur www.youtube.com, puis rechargez l’onglet YouTube.',
+  access: 'L’extension ne répond pas sur YouTube. Dans ' + (/Firefox\//.test(navigator.userAgent) ? 'about:addons' : 'chrome://extensions') + ', vérifiez que RiffTake est autorisé sur www.youtube.com, puis rechargez l’onglet YouTube.',
   error: 'Le lecteur ne répond pas. Vérifiez la vidéo ou le message affiché dans l’onglet YouTube.',
 }
 type Stage = keyof typeof hints
@@ -94,7 +94,7 @@ export function useYouTubeTab(videoId: string | undefined, update: (data: Snapsh
       if (event.source !== window || event.origin !== location.origin ||
           d?.source !== 'riffline-extension' || d.videoId !== videoId) return
       if (d.type === 'here-error') {
-        setLayoutError('Impossible d’ouvrir cette vue. Rechargez l’extension Riffline, puis cette page.')
+        setLayoutError('Impossible d’ouvrir cette vue. Rechargez l’extension RiffTake, puis cette page.')
         return
       }
       if (!session.current) return

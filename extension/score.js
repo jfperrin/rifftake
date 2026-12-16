@@ -1,5 +1,5 @@
 // Isolated content-script world, shared by youtube.js and dock.js.
-function createRifflineSheet(onSeek, onReturn, onClose, onSplit, side = false, onOffset) {
+function createRiffTakeSheet(onSeek, onReturn, onClose, onSplit, side = false, onOffset) {
   function add(parent, tag, cls = '', text = '') {
     const node = document.createElement(tag)
     node.className = cls
@@ -10,7 +10,7 @@ function createRifflineSheet(onSeek, onReturn, onClose, onSplit, side = false, o
   const host = add(null, 'div')
   host.id = 'riffline-sheet'
   host.lang = 'fr'
-  const layout = side ? createRifflineDock(host) : null
+  const layout = side ? createRiffTakeDock(host) : null
   const root = host.attachShadow({ mode: 'closed' })
   add(root, 'style', '', `
     :host{all:initial;display:block;min-width:0;width:100%;margin:8px 0;container-type:inline-size;color-scheme:dark;--lime:#c1fa58;--row:18px}
@@ -137,7 +137,7 @@ function createRifflineSheet(onSeek, onReturn, onClose, onSplit, side = false, o
   const brand = add(header, 'strong')
   const logo = add(brand, 'i')
   for (const height of [7, 14, 19, 11, 6]) add(logo, 'b').style.height = height + 'px'
-  add(brand, 'span', '', 'Riffline')
+  add(brand, 'span', '', 'RiffTake')
   const title = side && add(panel, 'h2')
   const meta = side ? add(panel, 'div', 'meta') : header
   const part = add(meta, 'span', 'part', 'Préparation de la tablature…')
@@ -166,7 +166,7 @@ function createRifflineSheet(onSeek, onReturn, onClose, onSplit, side = false, o
   const later = adjustment('+', 'Retarder la tablature de 50 ms', 50)
   const count = add(meta, 'span', 'count')
   if (!side && onSplit) add(header, 'button', 'split', 'Deux fenêtres').onclick = () => onSplit()
-  add(header, 'button', 'back', 'Retour à Riffline').onclick = () => onReturn()
+  add(header, 'button', 'back', 'Retour à RiffTake').onclick = () => onReturn()
   const close = add(header, 'button', 'close', '×')
   close.setAttribute('aria-label', 'Fermer')
   close.onclick = () => onClose()

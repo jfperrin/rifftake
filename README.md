@@ -1,6 +1,6 @@
-# Riffline
+# RiffTake
 
-Riffline affiche une tablature de guitare ou de basse, une grille de piano et les paroles en synchronisation avec la lecture. Le serveur local sépare les instruments, estime les notes et transcrit le chant. Les fonctions locales sont utilisables sans clé API. La vérification facultative d’une mesure par GPT-6.3 Astra peut passer par ChatGPT ou par l’API OpenAI.
+RiffTake affiche une tablature de guitare ou de basse, une grille de piano et les paroles en synchronisation avec la lecture. Le serveur local sépare les instruments, estime les notes et transcrit le chant. Les fonctions locales sont utilisables sans clé API. La vérification facultative d’une mesure par GPT-6.3 Astra peut passer par ChatGPT ou par l’API OpenAI.
 
 ## Démarrer
 
@@ -11,19 +11,19 @@ npm ci
 npm run dev
 ```
 
-Le premier lancement prépare les dépendances Python dans `.venv`. Ouvrir [Riffline](http://127.0.0.1:5173/) ou l’adresse indiquée par Vite. Le serveur FastAPI écoute sur le port 8787. Une connexion est nécessaire pour installer les dépendances et lire les liens YouTube. Le premier usage de chaque fonction télécharge son modèle dans `.models` avec vérification SHA-256. Prévoir environ 258 Mo pour séparer les six pistes, 8 Mo pour suivre la main et 486 Mo pour transcrire les paroles. Une fois les modèles installés, la démo et les fichiers importés fonctionnent hors ligne.
+Le premier lancement prépare les dépendances Python dans `.venv`. Ouvrir [RiffTake](http://127.0.0.1:5173/) ou l’adresse indiquée par Vite. Le serveur FastAPI écoute sur le port 8787. Une connexion est nécessaire pour installer les dépendances et lire les liens YouTube. Le premier usage de chaque fonction télécharge son modèle dans `.models` avec vérification SHA-256. Prévoir environ 258 Mo pour séparer les six pistes, 8 Mo pour suivre la main et 486 Mo pour transcrire les paroles. Une fois les modèles installés, la démo et les fichiers importés fonctionnent hors ligne.
 
 Pour servir la version compilée sur [le port 8787](http://127.0.0.1:8787/), arrêter le serveur de développement et lancer `npm start`. Conserver un seul processus Uvicorn, car la file de traitement et les résultats résident en mémoire.
 
-Pour les tests en réseau, `npm run share` compile le site et sert la même interface et l’API sur `0.0.0.0:5173`. Utiliser l’adresse du poste depuis un autre ordinateur, par exemple [Riffline en réseau local](http://192.0.2.1:5173/). Ce serveur HTTP sans authentification accepte les requêtes de toute personne pouvant joindre ce port. Le réserver à un réseau de confiance. Les fichiers importés depuis une autre machine transitent par le réseau jusqu’au poste qui héberge Riffline. Les calculs ont lieu sur ce poste. Seule la commande explicite **Envoyer à Astra** transmet un extrait à OpenAI. Pour mettre à jour le site compilé en cours de test, lancer `npm run build`.
+Pour les tests en réseau, `npm run share` compile le site et sert la même interface et l’API sur `0.0.0.0:5173`. Utiliser l’adresse du poste depuis un autre ordinateur, par exemple [RiffTake en réseau local](http://192.0.2.1:5173/). Ce serveur HTTP sans authentification accepte les requêtes de toute personne pouvant joindre ce port. Le réserver à un réseau de confiance. Les fichiers importés depuis une autre machine transitent par le réseau jusqu’au poste qui héberge RiffTake. Les calculs ont lieu sur ce poste. Seule la commande explicite **Envoyer à Astra** transmet un extrait à OpenAI. Pour mettre à jour le site compilé en cours de test, lancer `npm run build`.
 
 ## Jouer
 
-1. Coller un lien YouTube public ou une adresse de partition Riffline puis cliquer sur **Transcrire**, ou choisir **Importer** et sélectionner un enregistrement. Le glisser-déposer fonctionne également. Utiliser uniquement des contenus dont l’analyse est autorisée.
+1. Coller un lien YouTube public ou une adresse de partition RiffTake puis cliquer sur **Transcrire**, ou choisir **Importer** et sélectionner un enregistrement. Le glisser-déposer fonctionne également. Utiliser uniquement des contenus dont l’analyse est autorisée.
 2. Appuyer sur **Espace** pour démarrer ou suspendre la lecture. Cliquer sur la forme d’onde, une mesure ou un chiffre pour se positionner. Les flèches gauche et droite changent de mesure.
 3. Choisir la vitesse. Pour répéter un passage, cliquer sur **Boucle** au début, sur **Fin B** à la fin, puis sur **A – B** pour désactiver la répétition. La touche **L** enchaîne les mêmes étapes.
 4. Cliquer sur **Standard** pour changer l’accordage, le capodastre, le tempo, la mesure ou le décalage. Le décalage règle la synchronisation à l’écran. Le tempo change la grille et laisse les attaques au même instant.
-5. Utiliser **Exporter** pour enregistrer la tablature au format texte. Les positions temporelles y sont arrondies à la grille. Le bouton **Riffline** recharge la démo après un import.
+5. Utiliser **Exporter** pour enregistrer la tablature au format texte. Les positions temporelles y sont arrondies à la grille. Le bouton **RiffTake** recharge la démo après un import.
 
 La corde aiguë est en haut. Chaque chiffre indique une case, et 0 signifie une corde à vide. Les notes encore audibles sont surlignées. Désactiver **Défilement auto** permet de parcourir les pages sans déplacer la tête de lecture.
 
@@ -48,14 +48,14 @@ Le suivi harmonique mesure la hauteur toutes les 10 ms environ. Il recherche aus
 
 ## Affiner une mesure avec Astra
 
-Sur **Toutes les guitares** ou **Guitare solo**, cliquer sur **Affiner avec Astra** à côté de **Hauteur**. La mesure courante est présélectionnée. On peut en saisir une autre. Choisir éventuellement **Joindre jusqu’à 6 images de la vidéo** puis **Préparer l’extrait**. Pour une vidéo importée, cette option retransmet le fichier au serveur Riffline. Pour YouTube, elle récupère temporairement les images sur le serveur. Vérifier les droits de partage avant tout envoi.
+Sur **Toutes les guitares** ou **Guitare solo**, cliquer sur **Affiner avec Astra** à côté de **Hauteur**. La mesure courante est présélectionnée. On peut en saisir une autre. Choisir éventuellement **Joindre jusqu’à 6 images de la vidéo** puis **Préparer l’extrait**. Pour une vidéo importée, cette option retransmet le fichier au serveur RiffTake. Pour YouTube, elle récupère temporairement les images sur le serveur. Vérifier les droits de partage avant tout envoi.
 
 L’aperçu permet d’écouter la guitare isolée et de contrôler les images. Il contient aussi les positions et gestes actuels, quelques notes de contexte, les accords, l’accordage et la courbe de hauteur. L’extrait commence jusqu’à 0,65 s avant la mesure et peut dépasser sa fin de 2,5 s pour suivre un bend tenu. À ce stade, aucune donnée n’est envoyée à OpenAI.
 
-- **Avec ChatGPT**, télécharger puis décompresser le ZIP. Joindre à une même conversation avec Astra les fichiers `consignes.txt`, `guitare.wav` et les éventuelles images. Demander à ChatGPT de suivre les instructions de `consignes.txt`, puis coller sa réponse JSON dans Riffline et cliquer sur **Comparer les notes**. Cette option dépend des capacités audio et image du compte ChatGPT.
-- **Avec l’API**, créer une [clé OpenAI](https://platform.openai.com/api-keys). Dans le terminal du poste hôte, à la racine du projet, lancer `npm run astra:key` et coller la clé à l’invite masquée. Ouvrir [Riffline en local](http://127.0.0.1:5173/) sur ce même poste et préparer l’extrait. Le bouton **Envoyer à Astra · API payante** envoie uniquement ces données à [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra), via Responses avec `store: false`. La [facturation API](https://platform.openai.com/settings/organization/billing/overview) est distincte de l’abonnement ChatGPT. L’envoi direct est désactivé sur l’adresse réseau. Les testeurs peuvent utiliser le ZIP.
+- **Avec ChatGPT**, télécharger puis décompresser le ZIP. Joindre à une même conversation avec Astra les fichiers `consignes.txt`, `guitare.wav` et les éventuelles images. Demander à ChatGPT de suivre les instructions de `consignes.txt`, puis coller sa réponse JSON dans RiffTake et cliquer sur **Comparer les notes**. Cette option dépend des capacités audio et image du compte ChatGPT.
+- **Avec l’API**, créer une [clé OpenAI](https://platform.openai.com/api-keys). Dans le terminal du poste hôte, à la racine du projet, lancer `npm run astra:key` et coller la clé à l’invite masquée. Ouvrir [RiffTake en local](http://127.0.0.1:5173/) sur ce même poste et préparer l’extrait. Le bouton **Envoyer à Astra · API payante** envoie uniquement ces données à [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra), via Responses avec `store: false`. La [facturation API](https://platform.openai.com/settings/organization/billing/overview) est distincte de l’abonnement ChatGPT. L’envoi direct est désactivé sur l’adresse réseau. Les testeurs peuvent utiliser le ZIP.
 
-La clé est enregistrée en clair dans `~/.config/riffline/openai.key`, hors du projet, avec les permissions 0600. Seul le serveur l’utilise. La variable d’environnement `OPENAI_API_KEY` du serveur est prioritaire. Utiliser `npm run astra:key -- --status` pour vérifier la présence de la clé sans l’afficher, relancer `npm run astra:key` pour la remplacer ou `npm run astra:key -- --remove` pour supprimer le fichier. Ces changements sont pris en compte à la prochaine préparation sans redémarrage. La suppression du fichier ne révoque pas la clé sur la plateforme OpenAI.
+La clé est enregistrée en clair dans `~/.config/rifftake/openai.key`, hors du projet, avec les permissions 0600. Les installations qui utilisent déjà `~/.config/riffline/openai.key` conservent cet emplacement. Seul le serveur l’utilise. La variable d’environnement `OPENAI_API_KEY` du serveur est prioritaire. Utiliser `npm run astra:key -- --status` pour vérifier la présence de la clé sans l’afficher, relancer `npm run astra:key` pour la remplacer ou `npm run astra:key -- --remove` pour supprimer le fichier. Ces changements sont pris en compte à la prochaine préparation sans redémarrage. La suppression du fichier ne révoque pas la clé sur la plateforme OpenAI.
 
 Les propositions concernent les notes existantes. Elles conservent le minutage et peuvent modifier la corde, la case ou le geste. Les accords sont commentés dans le résumé. Un plan large ou une main masquée ne permettent pas toujours de départager deux positions de même hauteur. Comparer les propositions avant de les appliquer. **Annuler les corrections** restaure le dernier lot avant une autre édition. Les trois derniers aperçus et les éventuelles réponses API restent en mémoire avec l’analyse. Rouvrir un extrait identique encore en mémoire réutilise la réponse obtenue.
 
@@ -66,7 +66,7 @@ Exemples dans *Shine On You Crazy Diamond* à Pompéi, en 4/4 à 135 BPM, [mesur
 
 ## Suivre les paroles
 
-Cliquer sur **Paroles** sur une partition importée. Riffline utilise la piste Voix et le modèle multilingue [Whisper Small](https://huggingface.co/Systran/faster-whisper-small) via faster-whisper sur le processeur du serveur. Le modèle détecte la langue et renvoie des mots horodatés. Les paroles restent en mémoire avec l’analyse. Les activer avant d’ouvrir la vue de l’extension pour les retrouver dans YouTube. Ajouter `&paroles=1` à un lien Riffline permet aussi de les demander dès l’ouverture.
+Cliquer sur **Paroles** sur une partition importée. RiffTake utilise la piste Voix et le modèle multilingue [Whisper Small](https://huggingface.co/Systran/faster-whisper-small) via faster-whisper sur le processeur du serveur. Le modèle détecte la langue et renvoie des mots horodatés. Les paroles restent en mémoire avec l’analyse. Les activer avant d’ouvrir la vue de l’extension pour les retrouver dans YouTube. Ajouter `&paroles=1` à un lien RiffTake permet aussi de les demander dès l’ouverture.
 
 Le mot en cours s’allume en vert. Cliquer sur un mot pour le rejouer ou sur la prochaine ligne pour passer une pause instrumentale. La transcription provient du son. Les chœurs, le public, la parole entre les couplets et les instruments résiduels peuvent produire des erreurs de texte ou de minutage.
 
@@ -80,25 +80,25 @@ La lecture conserve le son original par défaut. Le mixeur s’ouvre dès que le
 
 ## Afficher YouTube et la tablature sur un seul écran
 
-**Vue fractionnée** garde la vidéo à gauche et la tablature à droite dans **un seul onglet**. Sur un écran étroit, la tablature passe sous la vidéo. Avec un fichier vidéo ou un lecteur YouTube intégré, ce bouton réorganise Riffline sans interrompre la lecture. **Vue classique** rétablit la disposition initiale.
+**Vue fractionnée** garde la vidéo à gauche et la tablature à droite dans **un seul onglet**. Sur un écran étroit, la tablature passe sous la vidéo. Avec un fichier vidéo ou un lecteur YouTube intégré, ce bouton réorganise RiffTake sans interrompre la lecture. **Vue classique** rétablit la disposition initiale.
 
-Si le propriétaire refuse la [lecture intégrée](https://developers.google.com/youtube/iframe_api_reference#onError), choisir d’abord la piste et cliquer sur **Vue fractionnée**. L’extension [Riffline](extension/) pour Chrome et Firefox ouvre YouTube dans l’onglet actuel avec la partition choisie et les paroles activées à côté du lecteur. La basse et le piano nécessitent la version 1.6.0 ou ultérieure. Elle conserve temporairement la partition, le décalage et le minutage dans la mémoire de session de l’extension. Un clic sur **Retour à Riffline** retrouve le mixeur à la position de lecture. Sur la page YouTube, on entend le son de la vidéo.
+Si le propriétaire refuse la [lecture intégrée](https://developers.google.com/youtube/iframe_api_reference#onError), choisir d’abord la piste et cliquer sur **Vue fractionnée**. L’extension [RiffTake](extension/) pour Chrome et Firefox ouvre YouTube dans l’onglet actuel avec la partition choisie et les paroles activées à côté du lecteur. La basse et le piano nécessitent la version 1.6.0 ou ultérieure. Elle conserve temporairement la partition, le décalage et le minutage dans la mémoire de session de l’extension. Un clic sur **Retour à RiffTake** retrouve le mixeur à la position de lecture. Sur la page YouTube, on entend le son de la vidéo.
 
 Si l’extension est absente ou ancienne, cliquer sur **Extension**, **Mise à jour** ou **Synchroniser YouTube** pour télécharger le ZIP correspondant.
 
 - **Chrome** — Décompresser le ZIP dans un dossier à conserver. Ouvrir `chrome://extensions`, activer le mode développeur, puis **Charger l’extension non empaquetée**. Sélectionner le dossier qui contient `manifest.json`. Pour une mise à jour, remplacer les fichiers dans ce dossier puis recharger l’extension. Voir le [guide Chrome](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked).
 - **Firefox** — Dans `about:debugging`, choisir **Ce Firefox** puis **Charger un module complémentaire temporaire** et sélectionner directement le ZIP. Refaire cette opération après chaque redémarrage du navigateur. Voir le [guide Firefox](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/).
 
-Recharger Riffline après installation. L’extension accepte `localhost` et `127.0.0.1` sur les ports 5173 et 8787, ainsi que `rifftake.local`, `192.0.2.1` et `192.0.2.2` sur le port 5173 en HTTP. Les deux archives sont générées avec `npm run extensions` et lors de la compilation.
+Recharger RiffTake après installation. L’extension accepte `localhost` et `127.0.0.1` sur les ports 5173 et 8787, ainsi que `rifftake.local`, `192.0.2.1` et `192.0.2.2` sur le port 5173 en HTTP. Les deux archives sont générées avec `npm run extensions` et lors de la compilation.
 
 Pour garder le mixeur actif sur une vidéo qui refuse le lecteur intégré, deux autres commandes restent disponibles.
 
-- **Deux fenêtres** place YouTube à gauche et Riffline à droite dans deux fenêtres Chrome. Le mixeur se replie pour laisser la tablature visible. **6 pistes** le déplie. **Réunir les onglets** rétablit la disposition initiale et conserve la synchronisation.
-- **Synchroniser YouTube** ouvre un second onglet avec la tablature sous le lecteur YouTube. Les boutons **Deux fenêtres** et **Retour à Riffline** se trouvent en haut de cette tablature.
+- **Deux fenêtres** place YouTube à gauche et RiffTake à droite dans deux fenêtres Chrome. Le mixeur se replie pour laisser la tablature visible. **6 pistes** le déplie. **Réunir les onglets** rétablit la disposition initiale et conserve la synchronisation.
+- **Synchroniser YouTube** ouvre un second onglet avec la tablature sous le lecteur YouTube. Les boutons **Deux fenêtres** et **Retour à RiffTake** se trouvent en haut de cette tablature.
 
-Lancer la vidéo si nécessaire. Un changement de position dans la vidéo déplace la tablature. Cliquer sur une note ou un accord déplace la vidéo. Si la liaison échoue, vérifier dans `chrome://extensions` → **Riffline** → **Détails** que l’accès à `www.youtube.com` est autorisé, puis recharger l’onglet YouTube associé.
+Lancer la vidéo si nécessaire. Un changement de position dans la vidéo déplace la tablature. Cliquer sur une note ou un accord déplace la vidéo. Si la liaison échoue, vérifier dans `chrome://extensions` → **RiffTake** → **Détails** que l’accès à `www.youtube.com` est autorisé, puis recharger l’onglet YouTube associé.
 
-Seul l’onglet ouvert par Riffline est associé. L’extension transmet la partition, les paroles activées et les réglages de lecture entre les deux onglets. Elle ne transfère aucun contenu audio ou vidéo et suspend le suivi pendant les publicités détectées. Pour arrêter, cliquer sur **Dissocier** ou fermer l’onglet YouTube. Une vidéo privée ou inaccessible sur YouTube reste inaccessible.
+Seul l’onglet ouvert par RiffTake est associé. L’extension transmet la partition, les paroles activées et les réglages de lecture entre les deux onglets. Elle ne transfère aucun contenu audio ou vidéo et suspend le suivi pendant les publicités détectées. Pour arrêter, cliquer sur **Dissocier** ou fermer l’onglet YouTube. Une vidéo privée ou inaccessible sur YouTube reste inaccessible.
 
 ## Lire sans la vidéo YouTube
 
@@ -106,7 +106,7 @@ Une fois la séparation terminée, **Audio seul** lance les pistes à la positio
 
 Si YouTube refuse la lecture ou si le lecteur ne répond pas dans les 20 secondes après son initialisation, **Lire la tablature** joue les notes affichées, corrections comprises, avec un son de corde pincée. La vitesse et la boucle restent disponibles. **Écouter les pistes** permet de retrouver le son séparé dès qu’il est prêt. Utiliser **Réessayer** pour relancer le lecteur ou **Ouvrir YouTube** pour rejoindre le même passage sur YouTube.
 
-Si le lecteur intégré fonctionne, le bouton **MP4** à côté de YouTube enregistre une copie avec le son dans les téléchargements du navigateur. Réserver ce bouton aux vidéos dont le téléchargement est autorisé. Les vidéos de sa propre chaîne sont également téléchargeables dans [YouTube Studio](https://support.google.com/youtube/answer/56100?hl=fr). Pour une lecture hors ligne, démarrer Riffline sur la machine puis importer le fichier.
+Si le lecteur intégré fonctionne, le bouton **MP4** à côté de YouTube enregistre une copie avec le son dans les téléchargements du navigateur. Réserver ce bouton aux vidéos dont le téléchargement est autorisé. Les vidéos de sa propre chaîne sont également téléchargeables dans [YouTube Studio](https://support.google.com/youtube/answer/56100?hl=fr). Pour une lecture hors ligne, démarrer RiffTake sur la machine puis importer le fichier.
 
 ## Fonctionnement et limites
 
@@ -135,7 +135,7 @@ uv run --with playwright python tests/browser.py --mixer
 uv run --with playwright python tests/browser.py --youtube
 ```
 
-Le scénario `--mixer` sépare le WebM local avec Demucs et vérifie les six pistes, les solos multiples, les volumes, la synchronisation et le retour au son original. Le scénario `--youtube` effectue une requête réelle sur YouTube. Les variables `RIFFLINE_URL` et `CHROMIUM` permettent de changer l’URL du serveur et le chemin du navigateur.
+Le scénario `--mixer` sépare le WebM local avec Demucs et vérifie les six pistes, les solos multiples, les volumes, la synchronisation et le retour au son original. Le scénario `--youtube` effectue une requête réelle sur YouTube. Les variables `RIFFTAKE_URL` et `CHROMIUM` permettent de changer l’URL du serveur et le chemin du navigateur.
 
 Pour tester l’extension dans un profil temporaire, exécuter `uv run --with playwright python tests/extension_browser.py` avec `CHROMIUM` défini sur le chemin d’un Chromium complet. Ce scénario simule le refus d’intégration et l’onglet YouTube à partir du WebM de démo.
 

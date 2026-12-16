@@ -1,6 +1,6 @@
 // One reversible layout per linked pair. Moving an existing tab keeps its
 // document, media element and extension port alive.
-function createRifflineSplit(localId, youtubeId, onStatus) {
+function createRiffTakeSplit(localId, youtubeId, onStatus) {
   let saved
   let queue = Promise.resolve()
   const { tabs, windows } = globalThis.browser ?? chrome
@@ -15,7 +15,7 @@ function createRifflineSplit(localId, youtubeId, onStatus) {
     const origins = await Promise.all(ids.map(id => windows.get(id)))
     if (origins.some(win => win.type !== 'normal')) throw new Error('Fenêtre Chrome normale requise.')
 
-    // Keep Riffline in its original window, even if these are its only tabs.
+    // Keep RiffTake in its original window, even if these are its only tabs.
     // Save the normal dimensions, not the maximized screen rectangle.
     saved = { origins, pair: [local, video] }
     for (const win of origins) {
@@ -46,7 +46,7 @@ function createRifflineSplit(localId, youtubeId, onStatus) {
       for (const tab of members) {
         const current = await tabs.get(tab.id).catch(() => null)
         if (!current) continue
-        // Closing the last Riffline tab can also remove its window. In that
+        // Closing the last RiffTake tab can also remove its window. In that
         // case give the surviving YouTube window the original dimensions.
         if (!destination) destination = await windows.get(current.windowId).catch(() => null)
         if (!destination || destination.id === current.windowId) continue

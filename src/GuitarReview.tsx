@@ -128,15 +128,15 @@ export function GuitarReview({ track, job, initial, part, notes, bars, seconds, 
       {preview && <button disabled={!!busy} onClick={reset}>Modifier</button>}
     </div>
     {!preview ? <>
-      <p>Riffline prépare la guitare isolée, la courbe de hauteur, les notes et les accords estimés. L’extrait se prolonge après la mesure pour entendre la fin des bends.</p>
+      <p>RiffTake prépare la guitare isolée, la courbe de hauteur, les notes et les accords estimés. L’extrait se prolonge après la mesure pour entendre la fin des bends.</p>
       {track.kind !== 'audio' && <label className="review-images">
         <input type="checkbox" checked={images} disabled={!!busy} onChange={e => includeImages(e.target.checked)} />
         Joindre jusqu’à 6 images de la vidéo
       </label>}
-      {images && <p>{track.kind === 'youtube' ? 'Riffline récupère la vidéo sur YouTube pour extraire ces images.' :
-        'Riffline relit le fichier sur le serveur local pour extraire ces images.'} Vérifiez que vous avez le droit de les partager.</p>}
+      {images && <p>{track.kind === 'youtube' ? 'RiffTake récupère la vidéo sur YouTube pour extraire ces images.' :
+        'RiffTake relit le fichier sur le serveur local pour extraire ces images.'} Vérifiez que vous avez le droit de les partager.</p>}
       <p>{bar && !bar.length ? 'Aucune note à vérifier ici. Choisissez une mesure jouée.' :
-        'La préparation reste sur le serveur Riffline. Aucun envoi à OpenAI à cette étape.'}</p>
+        'La préparation reste sur le serveur RiffTake. Aucun envoi à OpenAI à cette étape.'}</p>
       {!busy && <button className="primary" disabled={!bar?.length} onClick={prepare}>Préparer l’extrait<ArrowRight /></button>}
     </> : <>
       <audio controls preload="metadata" aria-label="Extrait de guitare isolée" src={preview.audio} />

@@ -64,9 +64,9 @@ export function clock(seconds: number) {
 
 const videoId = /^[a-zA-Z0-9_-]{11}$/
 
-// Accept an existing Riffline score pasted into the import field. Copy only
+// Accept an existing RiffTake score pasted into the import field. Copy only
 // playback settings, never navigate to or request the pasted address.
-export function rifflineLink(input: string, origin: string) {
+export function riffTakeLink(input: string, origin: string) {
   try {
     const url = new URL(input.trim())
     const local = ['http://rifftake.local:5173', 'http://192.0.2.1:5173', 'http://192.0.2.2:5173',

@@ -1,6 +1,6 @@
 // Lay out the page around YouTube's native player. Never reparent the video
 // element or the player itself. YouTube can replace both as the page loads.
-function createRifflineDock(host) {
+function createRiffTakeDock(host) {
   const style = document.createElement('style')
   style.textContent = `
     :is(.riffline-columns, .riffline-stacked) > #riffline-sheet {
@@ -59,7 +59,7 @@ function createRifflineDock(host) {
 }
 
 // A normal YouTube tab has no score in the extension's session storage.
-async function resumeRiffline() {
+async function resumeRiffTake() {
   const currentId = () => location.pathname === '/watch' && new URLSearchParams(location.search).get('v')
   const videoId = currentId()
   const send = message => (globalThis.browser ?? chrome).runtime.sendMessage(message).catch(() => undefined)
@@ -67,7 +67,7 @@ async function resumeRiffline() {
   if (!data || currentId() !== videoId) return
   const { score, origin, start } = data
   let video, timer, last = start, saved = start, waiting = true, stopped = false
-  const sheet = createRifflineSheet(seek, back, dismiss, null, true,
+  const sheet = createRiffTakeSheet(seek, back, dismiss, null, true,
     value => void send({ type: 'here-offset', value }))
   sheet.update(score)
 
@@ -130,4 +130,4 @@ async function resumeRiffline() {
   tick()
 }
 
-void resumeRiffline()
+void resumeRiffTake()

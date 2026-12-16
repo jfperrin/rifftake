@@ -1,5 +1,5 @@
 (() => {
-  // The manifest restricts this script to the exact Riffline hosts and ports.
+  // The manifest restricts this script to the exact RiffTake hosts and ports.
   let active
   let here
 

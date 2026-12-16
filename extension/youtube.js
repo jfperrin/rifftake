@@ -95,7 +95,7 @@ chrome.runtime.onConnect.addListener(port => {
       window.addEventListener('pagehide', leave)
       timer = setInterval(report, 80)
       report()
-      sheet = createRifflineSheet(seek, () => port.postMessage({ type: 'return' }), detach,
+      sheet = createRiffTakeSheet(seek, () => port.postMessage({ type: 'return' }), detach,
         () => port.postMessage({ type: 'split', bounds: {
           left: screen.availLeft, top: screen.availTop, width: screen.availWidth, height: screen.availHeight,
         } }), false, value => port.postMessage({ type: 'offset', value }))

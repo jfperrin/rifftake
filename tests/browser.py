@@ -19,12 +19,12 @@ def check_sync_help(page):
     assert button.bounding_box()["y"] < page.locator("h1").bounding_box()["y"]
     button.click()
     dialog = page.get_by_role("dialog", name="Synchroniser YouTube")
-    expect(dialog).to_contain_text("Extension Riffline non détectée")
+    expect(dialog).to_contain_text("Extension RiffTake non détectée")
     expect(dialog).to_contain_text("chrome://extensions")
     for browser in ["Chrome", "Firefox"]:
         with page.expect_download() as download:
             dialog.get_by_role("link", name=f"Télécharger l’extension pour {browser} (ZIP)").click()
-        assert download.value.suggested_filename == f"Riffline-{browser}.zip"
+        assert download.value.suggested_filename == f"RiffTake-{browser}.zip"
         with zipfile.ZipFile(download.value.path()) as archive:
             assert archive.testzip() is None
             assert "manifest.json" in archive.namelist()
@@ -304,7 +304,7 @@ def check_lyrics(page):
         ]},
         {"start": 12, "end": 13, "text": "Demain"},
     ]}
-    app = os.getenv("RIFFLINE_URL", "http://127.0.0.1:5173/").rstrip("/")
+    app = (os.getenv("RIFFTAKE_URL") or os.getenv("RIFFLINE_URL", "http://127.0.0.1:5173/")).rstrip("/")
     jobs = []
     requests = []
     separating = {"processed": 10, "total": 48}
@@ -468,7 +468,7 @@ def check_lyrics(page):
     assert abs(position(page) - 4.2) < .01
     assert jobs == ["test-mix", "test-isolated"] * 2
     page.unroute("**/*", fixture)
-    print("Import d’une adresse Riffline avec piste et minutage OK")
+    print("Import d’une adresse RiffTake avec piste et minutage OK")
 
 
 def check_youtube(page):
@@ -502,7 +502,7 @@ with sync_playwright() as pw:
     errors = []
     page.set_default_timeout(5000)
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    page.goto(os.getenv("RIFFLINE_URL", "http://127.0.0.1:5173/"), wait_until="networkidle")
+    page.goto(os.getenv("RIFFTAKE_URL") or os.getenv("RIFFLINE_URL", "http://127.0.0.1:5173/"), wait_until="networkidle")
     check_pitch(page)
     check_offset(page)
     check_player(page)
