@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
 
-type Command = 'play' | 'pause' | 'seek' | 'volume' | 'mute' | 'rate' | 'disconnect' | 'score' | 'focus' | 'retry'
+type Command = 'play' | 'pause' | 'seek' | 'volume' | 'mute' | 'rate' | 'disconnect' | 'score' | 'offset' | 'focus' | 'retry'
 type Snapshot = { time: number; playing: boolean; speed: number; volume: number; muted: boolean }
 type Phase = 'off' | 'opening' | 'linked'
 const hints = {
@@ -26,7 +26,8 @@ export function useExtensionVersion() {
 }
 
 // Only the score and transport events for this pair of tabs cross the bridge.
-export function useYouTubeTab(videoId: string | undefined, update: (data: Snapshot) => void, stop: () => void) {
+export function useYouTubeTab(videoId: string | undefined, update: (data: Snapshot) => void, stop: () => void,
+  setOffset: (ms: number) => void) {
   const version = useExtensionVersion()
   const [phase, setPhase] = useState<Phase>('off')
   const [stage, setStage] = useState<Stage>('opening')
@@ -42,6 +43,7 @@ export function useYouTubeTab(videoId: string | undefined, update: (data: Snapsh
   }, [videoId])
   const onState = useEffectEvent(update)
   const onStop = useEffectEvent(stop)
+  const onOffset = useEffectEvent(setOffset)
 
   function reset() {
     session.current = false
@@ -98,6 +100,8 @@ export function useYouTubeTab(videoId: string | undefined, update: (data: Snapsh
       if (!session.current) return
       if (d.type === 'closed') {
         onClosed()
+      } else if (d.type === 'offset' && Number.isInteger(d.value) && Math.abs(d.value) <= 5000) {
+        onOffset(d.value)
       } else if (d.type === 'layout') {
         setSplit(d.split === true)
         setLayoutError(typeof d.error === 'string' ? d.error : '')
@@ -127,6 +131,7 @@ export function useYouTubeTab(videoId: string | undefined, update: (data: Snapsh
 
   return {
     available: !!version && version !== 'legacy', legacy: version === 'legacy',
+    liveOffset: !!version && version !== 'legacy' && !/^1\.[0-3]\./.test(version),
     canDock: !!version && version !== 'legacy' && !version.startsWith('1.1.'), openHere,
     linked: phase === 'linked', pending: phase === 'opening', split, layoutError, stage,
     message: message || (phase === 'opening' ? hints[stage] : ''),

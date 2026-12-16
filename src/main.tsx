@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowRight, CircleHelp, Download, Keyboard, LoaderCircle, Puzzle, Upload, X } from 'lucide-react'
 import '@fontsource-variable/manrope'
@@ -9,13 +9,15 @@ import './style.css'
 import { analyze, type Stage } from './api'
 import { detectChords } from './chords'
 import type { TabNote } from './fingering'
-import { getBars, label, tunings, youtubeId, type Track } from './music'
+import { bassTuning, getBars, label, rifflineLink, tunings, youtubeId, type Track } from './music'
 import { PartControls, stages } from './PartControls'
 import { PassageEditor } from './PassageEditor'
 import { NoteEditor } from './NoteEditor'
+import { GuitarReview } from './GuitarReview'
 import { parts, useParts } from './parts'
 import { bendAmount, slideDown } from './notation'
 import { Tablature, type Options } from './Tablature'
+import { useLyrics } from './Lyrics'
 import { Transport, Video } from './Player'
 import { usePlayer } from './usePlayer'
 import { useExtensionVersion } from './useYouTubeTab'
@@ -46,6 +48,7 @@ function Modal({ heading, close, children }: { heading: string; close: () => voi
 
 const shortcuts = [
   ['Espace', 'Lire ou mettre en pause'], ['← →', 'Mesure précédente ou suivante'],
+  ['Maj + ← →', 'Avancer ou retarder la tablature de 50 ms'],
   ['L', 'Marquer A, puis B, puis couper la boucle'], ['Début', 'Revenir au début'],
   ['?', 'Ouvrir cette aide'],
 ]
@@ -56,11 +59,15 @@ function Help({ close }: { close: () => void }) {
     <p>« Vue fractionnée » affiche la vidéo et la tablature côte à côte dans le même onglet. Si YouTube refuse le lecteur intégré, l’extension affiche la piste choisie directement sur YouTube. « Retour à Riffline » retrouve le mixeur à la position de lecture.</p>
     <p>« Synchroniser YouTube » ouvre la vidéo avec la tablature en dessous. « Deux fenêtres » garde le mixeur dans une fenêtre séparée.</p>
     <p>Chaque chiffre indique la case à jouer, de la corde aiguë en haut à la plus grave en bas. Le 0 indique une corde à vide. Cliquez sur une note pour placer le lecteur à cet instant.</p>
-    <p>« Hauteur » suit le son dominant de la piste. Le vert indique les bends détectés. Un blanc signale une hauteur incertaine ou un silence. Cliquez sur la courbe pour réécouter un détail. La piste « Guitare solo » permet de mieux distinguer les bends du reste du mix.</p>
+    <p>Si la tablature est en retard, cliquez sur le signe − de « Décalage ». Si elle est en avance, cliquez sur +. La valeur centrale remet le décalage à zéro. Le réglage est mémorisé par vidéo YouTube dans ce navigateur.</p>
+    <p>« Hauteur » suit le son dominant de la guitare ou de la basse. Le vert indique les bends détectés. Un blanc signale une hauteur incertaine ou un silence. Cliquez sur la courbe pour réécouter un détail. La piste « Guitare solo » permet de mieux distinguer les bends du reste du mix.</p>
+    <p>« Paroles » transcrit la piste Voix sur le serveur Riffline. Cliquez sur un mot pour le réécouter ou sur la prochaine ligne pour rejoindre la reprise du chant. Comme les cases, les paroles et leurs minutages sont estimés.</p>
     <p>« Cases vidéo » utilise la main visible ou les chiffres à l’écran pour choisir les cases de la piste actuelle. Cliquez à nouveau pour comparer avec le son seul. Survolez une case marquée d’un point ambré pour connaître sa source.</p>
+    <p>« Affiner avec Astra » prépare une mesure de guitare pour ChatGPT. Écoutez l’extrait, vérifiez les images éventuelles, puis choisissez le ZIP ou l’envoi à l’API OpenAI depuis le poste hôte. Cet envoi est facturé séparément. Vous décidez des corrections à appliquer.</p>
     <p>« Tab de la vidéo » lit directement les six lignes en caractères blancs sur fond noir avec curseur rouge. En l’absence de grille, Riffline cherche la main sur le manche.</p>
-    <p>« Mix complet » prépare six pistes en arrière-plan. Le haut-parleur coupe une piste et le casque permet d’en écouter une ou plusieurs ensemble. « Guitare solo » propose des passages à ajuster.</p>
-    <p>Les accords estimés apparaissent au-dessus des cordes. D désigne Ré majeur, Dm Ré mineur et D7 Ré septième. Le nom correspond au son entendu, même avec un capodastre. En mode solo, les accords proviennent du mix complet sur les passages sélectionnés. Cliquez sur un accord pour y revenir.</p>
+    <p>Choisissez les guitares isolées, un solo, la basse ou le piano. Le haut-parleur coupe une piste et le casque permet d’en écouter une ou plusieurs ensemble. « Guitare solo » propose des passages à ajuster.</p>
+    <p>La basse utilise quatre cordes, Mi La Ré Sol. Au piano, les notes aiguës sont en haut. La longueur de chaque barre indique sa durée. Les touches jouées s’allument ensemble. Cliquez sur une note pour revenir à son début.</p>
+    <p>Les accords estimés apparaissent au-dessus des notes. D désigne Ré majeur, Dm Ré mineur et D7 Ré septième. Le nom correspond au son entendu, même avec un capodastre. Pour le solo et la basse, les accords sont estimés à partir de l’accompagnement. Cliquez sur un accord pour y revenir.</p>
     <p>La flèche montante indique un bend, la flèche descendante son relâché. « ½ » vaut un demi-ton et « full » un ton. Les arcs H et P indiquent un hammer-on ou un pull-off. La diagonale indique un slide. Activez le crayon puis cliquez sur une note pour corriger l’estimation.</p>
     <p>Le bouton MP4 enregistre une copie avec le son. Réservez-le aux vidéos que vous êtes autorisé à télécharger.</p>
     <h3><Keyboard /> Raccourcis</h3>
@@ -70,23 +77,26 @@ function Help({ close }: { close: () => void }) {
   </Modal>
 }
 
-function Settings({ initial, value, close, apply }: {
+function Settings({ initial, value, close, apply, instrument }: {
+  instrument: 'guitar' | 'piano' | 'bass'
   initial: Options; value: Options; close: () => void; apply: (opts: Options) => void
 }) {
   const [form, set] = useState(value)
   const [offset, setOffset] = useState(String(value.offset))
   return <Modal heading="Réglages de la tablature" close={close}>
     <form className="settings" onSubmit={e => { e.preventDefault(); apply({ ...form, offset: Number(offset) }); close() }}>
-      <label>Accordage
-        <select value={form.tuning} onChange={e => set({ ...form, tuning: +e.target.value })}>
-          {tunings.map(({ name, midi }, index) => <option value={index} key={name}>
-            {name} · {midi.map(label).reverse().join(' ')}
-          </option>)}
-        </select>
-      </label>
-      <label>Capodastre<select value={form.capo} onChange={e => set({ ...form, capo: +e.target.value })}>
-        {Array.from({ length: 13 }, (_, n) => <option key={n} value={n}>{n ? 'Case ' + n : 'Aucun'}</option>)}
-      </select></label>
+      {instrument === 'guitar' ? <>
+        <label>Accordage
+          <select value={form.tuning} onChange={e => set({ ...form, tuning: +e.target.value })}>
+            {tunings.map(({ name, midi }, index) => <option value={index} key={name}>
+              {name} · {midi.map(label).reverse().join(' ')}
+            </option>)}
+          </select>
+        </label>
+        <label>Capodastre<select value={form.capo} onChange={e => set({ ...form, capo: +e.target.value })}>
+          {Array.from({ length: 13 }, (_, n) => <option key={n} value={n}>{n ? 'Case ' + n : 'Aucun'}</option>)}
+        </select></label>
+      </> : <p>{instrument === 'bass' ? 'Basse 4 cordes · Mi La Ré Sol' : 'Piano · 88 touches'}</p>}
       <label>Tempo (BPM)<input type="number" min={30} max={250} required value={form.bpm || ''}
         onChange={e => set({ ...form, bpm: +e.target.value })} /></label>
       <label>Mesure<select value={form.beats} onChange={e => set({ ...form, beats: +e.target.value })}>
@@ -97,7 +107,7 @@ function Settings({ initial, value, close, apply }: {
       </label>
       <p>Une valeur positive retarde les notes par rapport à la vidéo. Le tempo change les barres de mesure, sans modifier la vitesse du son.</p>
       <div className="settings-actions">
-        <button type="button" onClick={() => { set(initial); setOffset(String(initial.offset)) }}>Réinitialiser</button>
+        <button type="button" onClick={() => { set(instrument === 'guitar' ? initial : { ...initial, tuning: value.tuning, capo: value.capo }); setOffset(String(initial.offset)) }}>Réinitialiser</button>
         <button className="primary" type="submit">Appliquer</button>
       </div>
     </form>
@@ -110,12 +120,12 @@ function ExtensionSetup({ version, close }: { version: string; close: () => void
     <div className="setup-sync">
       {version && !needsUpdate(version) ? <strong>Extension Riffline détectée</strong> : <>
         <strong>{version ? 'Mise à jour de l’extension disponible' : 'Extension Riffline non détectée'}</strong>
-        <p>Affichez la tablature et la courbe de hauteur dans l’onglet YouTube. Téléchargez le ZIP pour votre navigateur sur ordinateur.</p>
+        <p>L’extension affiche la partition et les paroles activées à côté du lecteur dans le même onglet YouTube.</p>
         <div className="extension-files">
           {['Chrome', 'Firefox'].map(browser => <a key={browser} href={'/Riffline-' + browser + '.zip'} download
             className={(browser === 'Firefox') === firefox ? 'preferred' : ''}
             aria-label={'Télécharger l’extension pour ' + browser + ' (ZIP)'} onClick={() => setFirefox(browser === 'Firefox')}>
-            <Download />{browser}<small>ZIP</small>
+            <Download /><span>Télécharger pour {browser}</span><small>ZIP</small>
           </a>)}
         </div>
         <details open={!firefox}>
@@ -136,13 +146,13 @@ function ExtensionSetup({ version, close }: { version: string; close: () => void
         </details>
         <p>Rechargez cette page après l’installation.</p>
       </>}
-      <p>Transcrivez une vidéo, choisissez votre piste puis cliquez sur « Synchroniser YouTube » au-dessus du titre.</p>
+      <p>Collez un lien YouTube dans la barre en haut puis cliquez sur « Transcrire ». Choisissez la piste et ouvrez la vue fractionnée ou cliquez sur « Synchroniser YouTube ».</p>
     </div>
   </Modal>
 }
 
 function needsUpdate(version: string) {
-  return version === 'legacy' || /^1\.[012]\./.test(version)
+  return version === 'legacy' || /^1\.[0-5]\./.test(version)
 }
 
 function Workspace({ track, busy, onHelp, onSyncHelp }: {
@@ -157,35 +167,73 @@ function Workspace({ track, busy, onHelp, onSyncHelp }: {
       if (state?.id === track.videoId) return state as { prefs: Options; edits: Record<string, TabNote> }
     } catch { /* Storage can be disabled. */ }
   })
-  const [prefs, setPrefs] = useState(saved?.prefs ?? initial)
+  const offsetKey = track.kind === 'youtube' ? 'riffline.offset.' + track.videoId : undefined
+  const [prefs, setPrefs] = useState(() => {
+    const config = saved?.prefs ?? initial
+    if (!offsetKey || track.kind !== 'youtube') return config
+    const query = new URLSearchParams(location.search)
+    let ms = query.get('v') === track.videoId ? query.get('decalage') : null
+    try { ms ??= localStorage.getItem(offsetKey) } catch { /* private browsing */ }
+    return ms && Number.isInteger(+ms) && Math.abs(+ms) <= 5000 ? { ...config, offset: +ms } : config
+  })
   const [inTab, setInTab] = useState(false)
   const [settings, configure] = useState(false)
   const [passages, showPassages] = useState(false)
   const [editing, selectNote] = useState<TabNote>()
+  const [measure, review] = useState<number>()
   const { tuning, capo, beats, bpm, offset } = prefs
+  function setOffset(ms: number) {
+    setPrefs(prev => prev.offset === ms ? prev : { ...prev, offset: ms })
+  }
+  useEffect(() => {
+    if (!offsetKey) return
+    try {
+      localStorage.setItem(offsetKey, String(offset))
+      // Consume a one-time return value from the docked YouTube view.
+      const url = new URL(location.href)
+      if (url.searchParams.has('decalage')) {
+        url.searchParams.delete('decalage')
+        history.replaceState(null, '', url.href)
+      }
+    } catch { /* The control also works without persistent storage. */ }
+  }, [offsetKey, offset])
   const seconds = beats * 60 / bpm
   const selection = useParts(track, tuning, capo, saved?.edits)
-  const { notes, pitch } = selection
+  const lyrics = useLyrics(track, selection)
+  const { notes, pitch, part, piano } = selection
+  const canReview = selection.isolated && (part === 'lead' || part === 'guitar') && !selection.stage
+  const instrument = part === 'bass' || part === 'piano' ? part : 'guitar'
+  const tuningMidi = part === 'bass' ? bassTuning.midi : tunings[tuning].midi
+  const activeCapo = instrument === 'guitar' ? capo : 0
+  const hasScore = selection.ready && !selection.missingStem && (!selection.stage || part === selection.requested)
   const chords = useMemo(() => detectChords(selection.harmony, bpm), [selection.harmony, bpm])
-  const player = usePlayer(track, track.kind === 'demo' ? 22.83 : track.start ?? 0, notes, offset / 1000)
+  const player = usePlayer(track, track.kind === 'demo' ? 22.83 : track.start ?? 0, piano ?? notes,
+    offset / 1000, setOffset, selection.ready && !selection.missingStem)
   const bars = useMemo(() => getBars(notes, track.duration, seconds), [notes, track, seconds])
   const { send, pending, linked, split } = player.tab
   const paired = pending || linked
   const score = useMemo(() => ({
     part: parts[selection.part], partId: selection.part, title: track.title, bpm,
-    duration: track.duration, seconds, beats, offset: offset / 1000,
-    strings: tunings[tuning].midi.map(label), chords, pitch,
+    duration: track.duration, seconds, beats, guided: selection.guided,
+    strings: part === 'piano' ? [] : tuningMidi.map(label), notes: part === 'piano' ? piano ?? [] : undefined, chords, pitch, lyrics: lyrics.lines,
     bars: bars.map(bar => bar.map(n => ({
       time: n.time, duration: n.duration, string: n.string, fret: n.fret, muted: n.muted,
-      midi: n.midi, technique: n.technique, down: n.technique === 'slide' ? slideDown(n) : undefined,
+      midi: n.midi, technique: n.technique, review: n.review, down: n.technique === 'slide' ? slideDown(n) : undefined,
       targetMidi: n.targetMidi, bendStartTime: n.bendStartTime, bendEndTime: n.bendEndTime,
       releaseStartTime: n.releaseStartTime, releaseEndTime: n.releaseEndTime,
       amount: bendAmount(n), release: n.releaseEndTime !== undefined || undefined,
     }))),
-  }), [selection.part, track, bpm, seconds, beats, offset, tuning, chords, bars, pitch])
+  }), [selection.part, selection.guided, track, bpm, seconds, beats, tuningMidi, chords, bars, pitch, piano, lyrics.lines])
+  const sendScore = useEffectEvent(() => send('score', { ...score, offset: offset / 1000 }))
   useEffect(() => {
-    if (paired) send('score', score)
-  }, [paired, send, score])
+    if (paired && hasScore) sendScore()
+  }, [paired, hasScore, send, score])
+  // Keep the large pitch array in the other tab between timing nudges.
+  useEffect(() => {
+    if (!paired || !hasScore) return
+    if (player.tab.liveOffset) send('offset', offset)
+    else sendScore()
+  }, [paired, hasScore, player.tab.liveOffset, send, offset])
   useEffect(() => { if (paired) setInTab(false) }, [paired])
 
   function changeView() {
@@ -194,7 +242,7 @@ function Workspace({ track, busy, onHelp, onSyncHelp }: {
     try {
       sessionStorage.setItem('riffline.return', JSON.stringify({ id: track.videoId, prefs, edits: selection.edits }))
     } catch { /* Navigation still works without local preferences. */ }
-    player.tab.openHere(score)
+    player.tab.openHere({ ...score, offset: offset / 1000 })
   }
   const time = player.time - offset / 1000
   const seek = (t: number) => player.seek(t + offset / 1000)
@@ -215,8 +263,8 @@ function Workspace({ track, busy, onHelp, onSyncHelp }: {
           if ((event.target as Element)?.closest('button:focus-visible')) return
           if (!event.repeat) player.toggle()
           break
-        case 'ArrowLeft': prev(); break
-        case 'ArrowRight': next(); break
+        case 'ArrowLeft': if (event.shiftKey) setOffset(Math.max(-5000, offset - 50)); else prev(); break
+        case 'ArrowRight': if (event.shiftKey) setOffset(Math.min(5000, offset + 50)); else next(); break
         case 'Home': player.seek(0); break
         case 'l': case 'L': if (!event.repeat) player.markLoop(); break
         default: return
@@ -230,26 +278,38 @@ function Workspace({ track, busy, onHelp, onSyncHelp }: {
     <section className={'workspace' + (split ? ' side-by-side' : inTab ? ' in-tab' : '')} aria-label="Lecteur synchronisé">
       <Video track={track} player={player} />
       <Transport track={track} player={player} bpm={bpm} beats={beats} settings={openSettings} prev={prev} next={next}
+        instrument={instrument} dockPending={!hasScore || lyrics.loading || !!selection.stage}
         inTab={inTab} changeView={changeView} showSyncHelp={onSyncHelp}
         passages={selection.part === 'lead' ? selection.ranges : undefined} />
     </section>
     {track.kind !== 'demo' && <PartControls track={track} selection={selection} player={player} compact={inTab || split}
       editRanges={() => { player.pause(); showPassages(true) }} time={time} seek={seek} />}
-    {(!selection.stage || selection.part === selection.requested) && <Tablature key={selection.part} title={track.title} bars={bars} chords={chords} prefs={prefs} time={time}
-      seek={seek} settings={openSettings} part={selection.part} ranges={selection.ranges}
-      pitch={pitch} guitarPitch={selection.guitarPitch}
+    {hasScore && <Tablature key={selection.part} title={track.title} bars={bars} chords={chords} prefs={{ ...prefs, capo: activeCapo }} time={time}
+      seek={seek} settings={openSettings} part={selection.part} ranges={selection.ranges} setOffset={setOffset}
+      pitch={pitch} pitchSource={selection.pitchSource} piano={piano} lyrics={track.kind === 'demo' ? undefined : lyrics}
+      review={canReview ? n => { player.pause(); review(n) } : undefined} undo={selection.undoReview}
       edit={note => { player.pause(); selectNote(note) }} />}
+    {measure && selection.isolated && (part === 'guitar' || part === 'lead') &&
+      <Modal heading="Affiner avec Astra" close={() => review(undefined)}>
+        <GuitarReview track={track} job={selection.isolated.id} initial={measure} part={part}
+          notes={notes} bars={bars} seconds={seconds} chords={chords} tuning={tuningMidi} capo={capo}
+          apply={(n, changes) => {
+            selection.applyReview(n, changes)
+            review(undefined)
+            seek((n - 1) * seconds)
+          }} />
+      </Modal>}
     {passages && <Modal heading="Passages de guitare solo" close={() => showPassages(false)}>
       <PassageEditor value={selection.ranges} defaults={selection.defaults} duration={track.duration}
         time={Math.min(track.duration, Math.max(0, time))}
         apply={ranges => { selection.setRanges(ranges); showPassages(false) }} />
     </Modal>}
     {editing && <Modal heading="Corriger la note" close={() => selectNote(undefined)}>
-      <NoteEditor note={editing} tuning={tunings[tuning].midi} capo={capo} previous={notes.slice(0, notes.indexOf(editing)).reverse()}
+      <NoteEditor note={editing} tuning={tuningMidi} capo={activeCapo} previous={notes.slice(0, notes.indexOf(editing)).reverse()}
         occupied={notes.filter(n => n !== editing && n.time === editing.time).map(n => n.string)}
         apply={note => { selection.edit(editing, note); selectNote(undefined) }} />
     </Modal>}
-    {settings && <Settings value={prefs} initial={initial} apply={setPrefs} close={() => configure(false)} />}
+    {settings && <Settings instrument={instrument} value={prefs} initial={initial} apply={setPrefs} close={() => configure(false)} />}
   </>
 }
 
@@ -279,9 +339,10 @@ function App() {
 
   async function load(file?: File, video?: string, start = 0) {
     if (pending.current) return
-    const source = file ?? youtubeId(video ?? url)
+    const shared = !file && !video ? rifflineLink(url, location.origin) : undefined
+    const source = file ?? shared?.id ?? youtubeId(video ?? url)
     if (!source) {
-      setError('Collez un lien YouTube valide, par exemple https://youtu.be/MQPW9yAhIjc.')
+      setError('Collez un lien YouTube valide ou une adresse de partition Riffline.')
       link.current?.focus()
       return
     }
@@ -298,9 +359,12 @@ function App() {
       setSession(id => id + 1)
       // Reloading after enabling the companion extension should return to
       // this same score. Never put a local file name in the URL.
-      if (!video) history.replaceState(null, '', location.pathname + (typeof source === 'string' ? '?v=' + source : ''))
+      if (!video) {
+        const query = shared ? '?' + shared.params : typeof source === 'string' ? '?v=' + source : ''
+        history.replaceState(null, '', location.pathname + query)
+      }
       if (typeof source === 'string') setTrack({ ...result, kind: 'youtube', videoId: source,
-        start: Math.max(0, Math.min(start, result.duration)) })
+        start: Math.max(0, Math.min(shared?.start ?? start, result.duration)) })
       else setTrack({
         ...result, file: source, url: URL.createObjectURL(source),
         kind: source.type.startsWith('audio/') || /\.(wav|mp3|ogg|flac|m4a|aac)$/i.test(source.name) ? 'audio' : 'video',
@@ -340,7 +404,7 @@ function App() {
               <rect x="0" y="0" width="28" height="20" rx="5.6" fill="#ff343e" />
               <path d="M11.5 5.7v8.6l7.2-4.3z" fill="#fff" />
             </svg>
-            <input ref={link} aria-label="Lien YouTube" placeholder="Coller un lien YouTube…" value={url}
+            <input ref={link} aria-label="Lien YouTube" placeholder="Lien YouTube ou Riffline…" value={url}
               spellCheck="false" autoComplete="off" disabled={!!stage} inputMode="url"
               onChange={event => { setUrl(event.target.value); setError('') }} />
             {url && !stage && <button className="icon-btn" type="button" title="Effacer" onClick={() => {

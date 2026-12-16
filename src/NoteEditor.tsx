@@ -54,7 +54,7 @@ export function NoteEditor({ note, tuning, capo, apply, occupied, previous }: {
       </select>
     </label>
     <label>Corde
-      <select value={string} onChange={e => {
+      <select aria-label="Corde" value={string} onChange={e => {
         const s = +e.target.value
         setString(s)
         if (gesture !== 'mute') setFret(String(Math.max(0, Math.min(24 - capo, +fret + tuning[string] - tuning[s]))))

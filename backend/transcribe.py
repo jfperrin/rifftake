@@ -2,12 +2,15 @@
 
 import argparse
 import json
+import logging
+import subprocess
 import wave
 from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
 
+from backend import bass
 from backend.techniques import annotate
 
 MODEL = Path(__file__).parent / "models" / "nmp.onnx"
@@ -19,16 +22,17 @@ WINDOW = 43844
 EDGE = 16
 STEP = 172 - 2 * EDGE
 LOW, HIGH = 38, 88  # D2 (Drop D) to E6 (24th fret)
-PIANO_KEYS = slice(LOW - 21, HIGH - 21 + 1)
+GUITAR_KEYS = slice(LOW - 21, HIGH - 21 + 1)
+PIANO_KEYS = slice(0, 88)  # A0 through C8
 
 
-def _predict(samples):
+def _predict(samples, keys=GUITAR_KEYS):
     options = ort.SessionOptions()
     options.intra_op_num_threads = 2
     session = ort.InferenceSession(str(MODEL), options, providers=["CPUExecutionProvider"])
     input_name = session.get_inputs()[0].name
     length = (len(samples) + HOP - 1) // HOP
-    onsets = np.empty((length, HIGH - LOW + 1), dtype=np.float32)
+    onsets = np.empty((length, keys.stop - keys.start), dtype=np.float32)
     frames = np.empty_like(onsets)
     padded = np.pad(samples, (EDGE * HOP, WINDOW))
     # The model normalizes each window, even the almost silent end of a fade.
@@ -43,12 +47,12 @@ def _predict(samples):
             ["StatefulPartitionedCall:2", "StatefulPartitionedCall:1"],
             {input_name: block[None, :, None]},
         )
-        onsets[pos : pos + count] = attack[0, EDGE : EDGE + count, PIANO_KEYS]
-        frames[pos : pos + count] = sustain[0, EDGE : EDGE + count, PIANO_KEYS]
+        onsets[pos : pos + count] = attack[0, EDGE : EDGE + count, keys]
+        frames[pos : pos + count] = sustain[0, EDGE : EDGE + count, keys]
     return onsets, frames
 
 
-def _decode(onsets, frames, duration):
+def _decode(onsets, frames, duration, low=LOW):
     """Keep distinct attacks backed by a sustained pitch, including chords."""
     peaks = np.pad(onsets, ((1, 1), (0, 0)))
     candidates = (onsets >= 0.5) & (onsets > peaks[:-2]) & (onsets >= peaks[2:])
@@ -87,7 +91,7 @@ def _decode(onsets, frames, duration):
                 notes.append({
                     "time": time,
                     "duration": round(stop - time, 3),
-                    "midi": LOW + key,
+                    "midi": low + key,
                     "velocity": round(float(active[start:end].mean()), 3),
                 })
     return sorted(notes, key=lambda note: note["time"])
@@ -123,6 +127,34 @@ def _waveform(samples):
     return np.round(compressed / max(compressed.max(), 1e-8), 3).tolist()
 
 
+def _piano(samples, duration):
+    # Demucs can leave faint guitar/vocal bleed for minutes. Gate on the
+    # actual stem level, before Basic Pitch normalizes each prediction.
+    energy = np.add.reduceat(samples * samples, np.arange(0, len(samples), HOP))
+    rms = np.sqrt(energy / HOP)
+    floor = max(.0012, np.percentile(rms, 99) * .03)
+    if not np.any(rms >= floor):
+        return {"notes": []}
+    onsets, frames = _predict(samples, PIANO_KEYS)
+    frames[rms < floor] = 0
+    notes = _decode(onsets, frames, duration, low=21)
+    return {"notes": [n for n in notes if n["velocity"] >= .43 and n["duration"] >= .08]}
+
+
+def _stem_audio(path, rate, duration):
+    from imageio_ffmpeg import get_ffmpeg_exe
+
+    audio = subprocess.run([
+        get_ffmpeg_exe(), "-nostdin", "-v", "error", "-protocol_whitelist", "file",
+        "-f", "mp3", "-i", str(path), "-t", str(duration), "-vn", "-af", "highpass=f=25",
+        "-ac", "1", "-ar", str(rate), "-f", "f32le", "-",
+    ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=60)
+    samples = np.frombuffer(audio.stdout, dtype="<f4")
+    if not len(samples) or not np.isfinite(samples).all():
+        raise ValueError("Piste vide ou illisible.")
+    return samples
+
+
 def transcribe(path: str) -> dict:
     with wave.open(str(path), "rb") as wav:
         if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (RATE, 1, 2):
@@ -135,7 +167,18 @@ def transcribe(path: str) -> dict:
     notes = _decode(*_predict(samples), duration)
     bpm = _tempo(notes)
     pitch = annotate(samples, notes)
-    return {"duration": duration, "bpm": bpm, "waveform": _waveform(samples), "notes": notes, "pitch": pitch}
+    result = {"duration": duration, "bpm": bpm, "waveform": _waveform(samples), "notes": notes, "pitch": pitch}
+    for instrument, rate in (("bass", bass.RATE), ("piano", RATE)):
+        stem = Path(path).with_name(f"{instrument}.mp3")
+        if not stem.is_file() or stem.is_symlink():
+            continue
+        try:
+            samples = _stem_audio(stem, rate, duration)
+            result[instrument] = bass.analyze(samples) if instrument == "bass" else _piano(samples, duration)
+        except Exception:
+            # A damaged stem must not cost the guitarist a full separation.
+            logging.exception("%s transcription failed", instrument)
+    return result
 
 
 if __name__ == "__main__":

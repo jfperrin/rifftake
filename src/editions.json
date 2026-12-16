@@ -1,0 +1,11 @@
+{
+  "9eJQbbrlq84": {
+    "duration": 330.083,
+    "omit": [{ "time": 114.486, "midi": 82 }],
+    "slides": [
+      { "fromTime": 232.382, "fromMidi": 54, "time": 232.478, "midi": 57 },
+      { "fromTime": 234.591, "fromMidi": 64, "time": 234.858, "midi": 63 },
+      { "fromTime": 264.589, "fromMidi": 54, "time": 264.673, "midi": 57 }
+    ]
+  }
+}

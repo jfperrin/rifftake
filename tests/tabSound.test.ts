@@ -161,3 +161,12 @@ test('limits scheduled voices on unusually dense material', async () => {
   await sound.start(Array.from({ length: 1000 }, (_, i) => note(i / 10000, { string: i % 6 })), 0, 1, 1)
   assert.ok(ctx.voices.length > 0 && ctx.voices.length <= 24)
 })
+
+test('plays low bass notes and simultaneous piano keys without string numbers', async () => {
+  const { ctx, sound } = setup()
+  await sound.start([note(0, { midi: 28, string: 3, fret: 0 })], 0, 1, .8)
+  assert.equal(ctx.voices.length, 1)
+  await sound.start([21, 60, 64, 67, 108].map(midi => ({ midi, time: 0, duration: .6, velocity: .9 })), 0, 1, .8)
+  assert.equal(ctx.voices.length, 6)
+  assert.ok(ctx.voices.slice(1).every(voice => voice.stopAt === 10.6))
+})

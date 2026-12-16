@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clock, exportText, getBars, layoutBar, tunings, youtubeId } from '../src/music.ts'
+import { clock, exportText, getBars, layoutBar, rifflineLink, tunings, youtubeId } from '../src/music.ts'
 import type { TabNote } from '../src/fingering.ts'
 
 const note = (time: number, string = 0, fret = 12): TabNote => ({
@@ -21,6 +21,19 @@ test('links, shares, embeds and Shorts all refer to a single YouTube video', () 
     'https://www.youtube.com/watch?list=foobar', 'https://youtu.be/x',
     'file://youtube.com/watch?v=' + id, 'javascript:alert(1)', '',
   ]) assert.equal(youtubeId(url), null)
+})
+
+test('pasting a Riffline URL imports the same video and the shared playback settings', () => {
+  const origin = 'http://localhost:5173'
+  const link = 'http://rifftake.local:5173/?v=yTcsgxU9jsA'
+  const shared = rifflineLink(link + '&t=64.25&piste=bass&extra=ignore&paroles=1', origin)
+  assert.equal(shared?.id, 'yTcsgxU9jsA')
+  assert.equal(shared?.start, 64.25)
+  assert.equal(shared?.params.toString(), 'v=yTcsgxU9jsA&piste=bass&t=64.25&paroles=1')
+  assert.equal(rifflineLink(link, origin)?.start, 0)
+  assert.equal(rifflineLink('https://example.org/?v=yTcsgxU9jsA', origin), undefined)
+  assert.equal(rifflineLink(link + '!', origin), undefined)
+  assert.equal(rifflineLink(link.replace('/?', '/api/jobs?'), origin), undefined)
 })
 
 test('bar boundaries, quiet measures, simultaneous notes and final partial measure', () => {

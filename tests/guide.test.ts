@@ -10,6 +10,18 @@ const note = (time: number, midi = 74): Note => ({ time, midi, duration: .3, vel
 const fret = (time: number, position: number): TabNote => ({ ...note(time, 59 + position), string: 1, fret: position })
 const { midi } = tunings[0]
 
+test('a moving hand distinguishes alternating sixths at fret five from two open strings', () => {
+  const phrase = [note(0, 55), note(.19, 64), note(.51, 55), note(.67, 64), note(1.2, 62)]
+  const frames: Position[] = [.04, .13, .23, .54, .71].map(time => ({
+    time, confidence: .84, points: [[5.1, 3.2, .95], [4.9, .8, .97]],
+  }))
+  frames.push({ time: 1.21, confidence: .8, points: [[3.1, 1, .95]] })
+  const guided = toTab(phrase, midi, 0, frames)
+  assert.deepEqual(guided.map(n => [n.string, n.fret]), [[3, 5], [1, 5], [3, 5], [1, 5], [1, 3]])
+  assert.deepEqual(guided.map(n => n.midi), phrase.map(n => n.midi))
+  assert.deepEqual(toTab(phrase).map(n => n.fret), [0, 0, 0, 0, 3])
+})
+
 test('a visual reference disambiguates equivalent pitches and fades after an occlusion', () => {
   const guide: Position[] = [{ time: 12, confidence: .96, points: [[14.8, 1.1, .95]] }]
   const placed = toTab([note(12.04), note(13.2), note(18)], midi, 0, guide)

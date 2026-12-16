@@ -28,6 +28,8 @@ export type Score = {
   pitch?: Pitch
   positions?: Position[]
   stems?: Waveforms
+  bass?: { notes: Note[]; pitch: Pitch }
+  piano?: { notes: Note[] }
 }
 
 export type Track = Score & { file?: File; start?: number } & ({
@@ -38,6 +40,8 @@ export type Track = Score & { file?: File; start?: number } & ({
   videoId: string
   id: string
 })
+
+export const bassTuning = { name: 'E A D G', midi: [43, 38, 33, 28] }
 
 export const tunings = [
   { name: 'Standard', midi: [64, 59, 55, 50, 45, 40] },
@@ -50,7 +54,7 @@ export const tunings = [
 
 export function label(midi: number, string: number) {
   const name = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'][midi % 12]
-  return string === 0 ? name.toLowerCase() : name
+  return string === 0 && midi >= 60 ? name.toLowerCase() : name
 }
 
 export function clock(seconds: number) {
@@ -58,10 +62,30 @@ export function clock(seconds: number) {
     .map(n => n.toString().padStart(2, '0')).join(':')
 }
 
+const videoId = /^[a-zA-Z0-9_-]{11}$/
+
+// Accept an existing Riffline score pasted into the import field. Copy only
+// playback settings, never navigate to or request the pasted address.
+export function rifflineLink(input: string, origin: string) {
+  try {
+    const url = new URL(input.trim())
+    const local = ['http://rifftake.local:5173', 'http://192.0.2.1:5173', 'http://192.0.2.2:5173',
+      'http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:8787', 'http://127.0.0.1:8787']
+    if (url.pathname !== '/' || url.username || url.password || (url.origin !== origin && !local.includes(url.origin))) return
+    const id = url.searchParams.get('v')
+    if (!id || !videoId.test(id)) return
+    const params = new URLSearchParams({ v: id })
+    for (const key of ['piste', 't', 'cases', 'decalage', 'paroles', 'relecture']) {
+      const value = url.searchParams.get(key)
+      if (value) params.set(key, value)
+    }
+    return { id, params, start: Number(params.get('t')) || 0 }
+  } catch { return }
+}
+
 export function youtubeId(input: string) {
   const value = input.trim()
-  const valid = /^[a-zA-Z0-9_-]{11}$/
-  if (valid.test(value)) return value
+  if (videoId.test(value)) return value
   try {
     const url = new URL(value.includes('://') ? value : 'https://' + value)
     if (!['https:', 'http:'].includes(url.protocol)) return null
@@ -71,7 +95,7 @@ export function youtubeId(input: string) {
       ['youtube.com', 'youtube-nocookie.com'].includes(host) ?
         route === 'watch' ? url.searchParams.get('v') :
           ['shorts', 'embed', 'live', 'v'].includes(route) ? id : null : null
-    return candidate && valid.test(candidate) ? candidate : null
+    return candidate && videoId.test(candidate) ? candidate : null
   } catch {
     return null
   }
@@ -128,7 +152,7 @@ export function chordColumn(times: number[], time: number) {
 
 export function exportText(title: string, bars: TabNote[][], tuning: number[], capo: number, bpm: number, beats: number,
   chords: Chord[] = []) {
-  const lines = [title, `${bpm} BPM · ${beats}/4 · Capodastre ${capo}`, '']
+  const lines = [title, `${bpm} BPM · ${beats}/4 · ${tuning.length === 4 ? 'Basse · E A D G' : 'Capodastre ' + capo}`, '']
   const seconds = beats * 60 / bpm
   for (let i = 0; i < bars.length; i += 4) {
     const strings = tuning.map((midi, n) => label(midi, n).padStart(2) + '|')

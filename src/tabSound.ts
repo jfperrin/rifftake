@@ -1,4 +1,6 @@
-import type { TabNote } from './fingering.ts'
+import type { Note, TabNote } from './fingering.ts'
+
+export type PlayableNote = Note & Partial<Pick<TabNote, 'muted' | 'string'>>
 
 const RATE = 24000
 const RING = 4
@@ -33,7 +35,7 @@ function pluck(ctx: AudioContext, midi: number) {
   return { buffer, rate: period * hz / RATE }
 }
 
-function articulation(param: AudioParam, note: TabNote, when: number, elapsed: number, speed: number) {
+function articulation(param: AudioParam, note: Note, when: number, elapsed: number, speed: number) {
   const curve: [seconds: number, cents: number][] = []
   if (note.technique === 'bend') {
     const height = 100 * ((note.targetMidi ?? note.midi + 2) - note.midi)
@@ -73,11 +75,11 @@ export class TabSound {
   private output?: GainNode
   private cache = new Map<number, ReturnType<typeof pluck>>()
   private voices = new Set<AudioBufferSourceNode>()
-  private notes: TabNote[] = []
+  private notes: PlayableNote[] = []
   private cursor = 0
   private speed = 1
 
-  async start(notes: TabNote[], time: number, speed: number, volume: number) {
+  async start(notes: PlayableNote[], time: number, speed: number, volume: number) {
     this.stop()
     const ctx = this.ctx ??= new AudioContext()
     const output = this.output = ctx.createGain()
@@ -87,17 +89,19 @@ export class TabSound {
     if (this.output !== output) return // Paused or sought during resume().
     this.speed = speed > 0 && Number.isFinite(speed) ? speed : 1
     this.notes = notes.filter(n => !n.muted && n.duration > 0 && n.time > time - RING * this.speed &&
-      Number.isInteger(n.midi) && n.midi >= 38 && n.midi <= 88).sort((a, b) => a.time - b.time)
+      Number.isInteger(n.midi) && n.midi >= 21 && n.midi <= 108).sort((a, b) => a.time - b.time)
     // A manual edit can move a note onto a string that is still ringing.
     // Shorten that string only, leaving the displayed score untouched.
     const next = new Map<number, number>()
     for (let i = this.notes.length - 1; i >= 0; i--) {
       const n = this.notes[i]
-      const end = next.get(n.string)
+      // Piano notes share a key only when they have the same pitch.
+      const key = n.string ?? n.midi
+      const end = next.get(key)
       if (end !== undefined && n.time + n.duration > end) {
         this.notes[i] = { ...n, duration: end - n.time }
       }
-      next.set(n.string, n.time)
+      next.set(key, n.time)
     }
     this.tick(time)
   }

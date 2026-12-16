@@ -76,11 +76,10 @@
     if (!active || message.videoId !== active.videoId) return
     if (type === 'disconnect') return disconnect()
     if (type === 'play' || type === 'pause' || type === 'focus' || type === 'retry') return active.port.postMessage({ type })
-    if (type === 'score' && value && Array.isArray(value.bars) && Array.isArray(value.chords) &&
-        Array.isArray(value.strings) && value.strings.length === 6 && value.seconds > 0) {
-      return active.port.postMessage({ type, value })
-    }
+    // Both the linked tab and same-tab view validate notation in the worker.
+    if (type === 'score' && Array.isArray(value?.bars)) return active.port.postMessage({ type, value })
     if (type === 'mute' && typeof value === 'boolean') return active.port.postMessage({ type, value })
+    if (type === 'offset' && Number.isInteger(value) && Math.abs(value) <= 5000) return active.port.postMessage({ type, value })
     if (!Number.isFinite(value)) return
     if (type === 'seek' || type === 'volume' || type === 'rate') {
       const max = type === 'seek' ? 900 : type === 'rate' ? 2 : 1

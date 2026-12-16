@@ -65,6 +65,20 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue({57, 61, 64}.issubset({n["midi"] for n in result["notes"]}))
         self.assertGreater(max(result["waveform"]), .9)
 
+    async def test_initial_pass_accepts_audio_outside_guitar_range(self):
+        response = {"notes": [], "duration": 3, "waveform": [.25], "bpm": 120}
+        run = server.run
+
+        async def offline(*args, **kwargs):
+            if "backend.transcribe" in args:
+                return json.dumps(response).encode()
+            return await run(*args, **kwargs)
+
+        with patch.object(server, "run", offline):
+            job = await self.poll(await self.client.post("/api/upload", files={"file": ("basse.wav", phrase())}))
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(job["result"]["notes"], [])
+
     async def test_invalid_upload(self):
         response = await self.client.post("/api/upload", files={"file": ("x.mp3", b"not music")})
         job = await self.poll(response)
@@ -359,6 +373,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post("/api/upload?isolate=true", files={"file": ("x.wav", phrase())})
         job = await self.poll(response)
         self.assertEqual(job["status"], "done", job["error"])
+        self.assertNotIn("progress", job)
         self.assertEqual(set(job["result"]), {"title", "duration", "notes", "bpm", "waveform", "pitch", "stems"})
         self.assertTrue(any(job["result"]["pitch"]["values"]))
         self.assertEqual(set(job["result"]["stems"]), {"drums", "bass", "vocals", "piano", "other", "guitar"})
@@ -431,6 +446,27 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job["error"], server.SEPARATION_ERROR)
         self.assertFalse(workdirs[0].exists())
 
+    async def test_progress_is_optional_validated_and_removed_on_cancel(self):
+        waiting = asyncio.Event()
+        workdirs = self.stub_separator(waiting=waiting)
+        response = await self.client.post("/api/upload?isolate=true", files={"file": ("x.wav", phrase())})
+        await asyncio.wait_for(waiting.wait(), 1)
+        url = "/api/jobs/" + response.json()["id"]
+        path = workdirs[0] / server.PROGRESS_FILE
+        initial = (await self.client.get(url)).json()
+        self.assertEqual(initial, {"status": "separating", "result": None, "error": None})
+        for data in [b"{", b"[]" + b" " * 256, b'{"processed":NaN,"total":3}',
+                     b'{"processed":4,"total":3}', b'{"processed":0,"total":0}',
+                     b'{"processed":1,"total":3,"encoded":2}', b'{"processed":3,"total":3,"encoded":8}']:
+            path.write_bytes(data)
+            self.assertEqual((await self.client.get(url)).json(), initial)
+        for progress in [{"processed": 0, "total": 3}, {"processed": 1.25, "total": 3},
+                         {"processed": 3, "total": 3, "encoded": 0}, {"processed": 3, "total": 3, "encoded": 7}]:
+            path.write_text(json.dumps({**progress, "internal": "private"}))
+            self.assertEqual((await self.client.get(url)).json(), {**initial, "progress": progress})
+        self.assertEqual((await self.client.delete(url)).status_code, 204)
+        self.assertFalse(path.exists())
+
     async def test_cancel_separation(self):
         waiting = asyncio.Event()
         workdirs = self.stub_separator(waiting=waiting)
@@ -445,3 +481,113 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get(url)).json()["status"], "separating")
         self.assertEqual((await self.client.delete(url)).status_code, 204)
         self.assertFalse(workdirs[0].exists())
+
+    def vocal_job(self):
+        stems = tempfile.TemporaryDirectory()
+        (Path(stems.name) / "vocals.mp3").write_bytes(b"isolated")
+        job = server.Job(None, isolate=True, status="done", stems=stems,
+                         result={"title": "Essai", "duration": 3, "notes": []})
+        server.jobs[job.id] = job
+        server.keep_alive(job)
+        return job, "/api/jobs/" + job.id + "/lyrics"
+
+    async def test_lyrics_only_accept_a_completed_separation_and_empty_json(self):
+        with patch.object(server, "run") as worker:
+            path = "/api/jobs/unknown/lyrics"
+            self.assertEqual((await self.client.post(path, json={})).status_code, 404)
+            for isolate, status in [(False, "done"), (True, "separating"), (True, "error"), (True, "done")]:
+                job = server.Job(None, isolate=isolate, status=status)
+                server.jobs[job.id] = job
+                path = "/api/jobs/" + job.id + "/lyrics"
+                self.assertEqual((await self.client.post(path, json={})).status_code, 409)
+            job, path = self.vocal_job()
+            self.assertEqual((await self.client.get(path)).status_code, 404)
+            self.assertEqual((await self.client.post(path, json={"source": "other.mp3"})).status_code, 422)
+            self.assertEqual((await self.client.post(path, json={}, headers={"Sec-Fetch-Site": "cross-site"})).status_code, 403)
+            self.assertEqual((await self.client.post(path, json={"x": "a" * 4096})).status_code, 413)
+            (Path(job.stems.name) / "vocals.mp3").unlink()
+            self.assertEqual((await self.client.post(path, json={})).status_code, 409)
+            worker.assert_not_awaited()
+
+    async def test_lyrics_on_demand_deduplicated_cached_and_separate_from_tab(self):
+        job, path = self.vocal_job()
+        tab = (await self.client.get("/api/jobs/" + job.id)).json()
+        output = {"language": "fr", "lines": [
+            {"start": .7, "end": 1.2, "text": "Test", "words": [{"start": .7, "end": 1.2, "text": "Test"}]},
+            {"start": 2, "end": 2.8, "text": "Encore"},
+        ]}
+        start, resume = asyncio.Event(), asyncio.Event()
+
+        async def offline(*args, **kwargs):
+            self.assertEqual(args, (server.sys.executable, "-m", "backend.lyrics", str(Path(job.stems.name) / "vocals.mp3")))
+            self.assertGreater(kwargs["timeout"], 0)
+            start.set()
+            await resume.wait()
+            return json.dumps(output).encode()
+
+        with patch.object(server, "run", side_effect=offline) as worker:
+            posted = await self.client.post(path, json={})
+            self.assertEqual(posted.status_code, 202)
+            self.assertEqual(posted.json(), {"status": "queued"})
+            await asyncio.wait_for(start.wait(), 1)
+            self.assertEqual((await self.client.get(path)).json(), {"status": "transcribing"})
+            self.assertEqual((await self.client.post(path, json={})).json(), {"status": "transcribing"})
+            resume.set()
+            await asyncio.wait_for(job.task, 1)
+            reply = await self.client.get(path)
+            self.assertEqual(reply.headers["cache-control"], "private, no-store")
+            self.assertEqual(reply.json(), {"status": "done", "result": output})
+            self.assertEqual((await self.client.post(path, json={})).json(), reply.json())
+            self.assertEqual((await self.client.get("/api/jobs/" + job.id)).json(), tab)
+            worker.assert_awaited_once()
+
+    async def test_lyrics_errors_are_retryable_and_instrumentals_are_cached(self):
+        job, path = self.vocal_job()
+        for error, message in [(server.MediaError(server.LYRICS_DOWNLOAD_ERROR), "télécharger"),
+                               (TimeoutError(), "temps"), (b"{}", "modèle vocal"),
+                               (b'{"language":"fr","lines":[{"start":2,"end":1,"text":"x"}]}', "modèle vocal")]:
+            with self.subTest(error=error), patch.object(server, "run", side_effect=[error]) as worker:
+                await self.client.post(path, json={})
+                await asyncio.wait_for(job.task, 1)
+                reply = (await self.client.get(path)).json()
+                self.assertEqual(worker.await_args.kwargs["exit_errors"][3], server.LYRICS_DOWNLOAD_ERROR)
+                self.assertEqual(reply["status"], "error")
+                self.assertIn(message, reply["error"])
+                self.assertEqual(job.status, "done")
+                self.assertIsNone(job.error)
+        silence = {"language": "", "lines": []}
+        with patch.object(server, "run", return_value=json.dumps(silence).encode()) as worker:
+            await self.client.post(path, json={})
+            await asyncio.wait_for(job.task, 1)
+            self.assertEqual((await self.client.post(path, json={})).json(), {"status": "done", "result": silence})
+            worker.assert_awaited_once()
+
+    async def test_lyrics_queue_and_cancellation_on_expiry_and_delete(self):
+        first, source = self.vocal_job()
+        second, queued = self.vocal_job()
+        started = [asyncio.Event(), asyncio.Event()]
+        stopped = [asyncio.Event(), asyncio.Event()]
+
+        async def offline(*args, **kwargs):
+            index = int(Path(args[-1]).parent.name == Path(second.stems.name).name)
+            started[index].set()
+            try:
+                await asyncio.sleep(30)
+            finally:
+                stopped[index].set()
+
+        with patch.object(server, "run", side_effect=offline):
+            await self.client.post(source, json={})
+            await asyncio.wait_for(started[0].wait(), 1)
+            await self.client.post(queued, json={})
+            self.assertEqual((await self.client.get(queued)).json(), {"status": "queued"})
+            self.assertFalse(started[1].is_set())
+            self.assertEqual((await self.client.delete("/api/jobs/" + first.id)).status_code, 204)
+            self.assertTrue(stopped[0].is_set())
+            await asyncio.wait_for(started[1].wait(), 1)
+            with patch.object(server, "IDLE_SECONDS", .02):
+                await self.client.get(queued)
+            await asyncio.wait_for(stopped[1].wait(), 1)
+            for job, path in [(first, source), (second, queued)]:
+                self.assertEqual((await self.client.get(path)).status_code, 404)
+                self.assertFalse(Path(job.stems.name).exists())

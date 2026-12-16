@@ -1,13 +1,16 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Download, Minus, Music2, Pencil, Plus, SlidersHorizontal } from 'lucide-react'
 import type { Chord } from './chords'
-import type { TabNote } from './fingering'
-import { chordColumn, clock, exportText, fretText, label, layoutBar, techniques, tunings } from './music'
+import type { Note, TabNote } from './fingering'
+import { bassTuning, chordColumn, clock, exportText, fretText, label, layoutBar, techniques, tunings } from './music'
 import type { Part, Passage } from './passages'
 import { bendAmount, notation } from './notation'
 import { Gesture, GestureLegend } from './Gesture'
+import { PianoRoll } from './PianoRoll'
+import { exportPiano, pianoPage } from './piano'
+import { pitchName, type Pitch } from './pitch'
 import { PitchCurve } from './PitchCurve'
-import type { Pitch } from './pitch'
+import { LyricsLine, LyricsToggle, type Lyrics } from './Lyrics'
 
 export type Options = {
   tuning: number; capo: number; beats: number; bpm: number; offset: number
@@ -15,9 +18,10 @@ export type Options = {
 
 type TabProps = {
   title: string; bars: TabNote[][]; chords: Chord[]; prefs: Options; time: number
-  seek: (time: number) => void; settings: () => void
+  seek: (time: number) => void; settings: () => void; setOffset: (ms: number) => void
   part: Part; ranges: Passage[]; edit: (note: TabNote) => void
-  pitch?: Pitch; guitarPitch: boolean
+  pitch?: Pitch; pitchSource: string; piano?: Note[]; lyrics?: Lyrics
+  review?: (measure: number) => void; undo?: { measure: number; restore: () => void }
 }
 
 function save(title: string, text: string) {
@@ -31,9 +35,10 @@ function save(title: string, text: string) {
 
 const zooms = [75, 100, 125, 150, 200]
 
-export function Tablature({ title, bars, chords, prefs, time, seek, settings, part, ranges, edit, pitch, guitarPitch }: TabProps) {
-  const { midi, name } = tunings[prefs.tuning]
-  const { beats, bpm, capo } = prefs
+export function Tablature({ title, bars, chords, prefs, time, seek, settings, setOffset, part, ranges, edit, pitch, pitchSource, piano, lyrics, review, undo }: TabProps) {
+  const keyboard = part === 'piano'
+  const { midi, name } = part === 'bass' ? bassTuning : tunings[prefs.tuning]
+  const { beats, bpm, capo, offset } = prefs
   const seconds = beats * 60 / bpm
   const [zoom, setZoom] = useState(1)
   const [correct, setCorrect] = useState(false)
@@ -82,11 +87,16 @@ export function Tablature({ title, bars, chords, prefs, time, seek, settings, pa
     <option key={c.time} value={c.time}>{clock(c.time)} · {c.name}</option>), [chords])
   const marks = useMemo(() => notation(visible.flatMap(({ notes, font, positions }, i) =>
     notes.map(note => ({ note, font, x: (i + positions.get(note.time)!) * size })))), [visible, size])
-  const empty = bars.every(notes => !notes.length)
+  const roll = useMemo(() => keyboard ? pianoPage(piano ?? [], page * seconds, end * seconds) : undefined,
+    [piano, keyboard, page, end, seconds])
+  const empty = keyboard ? !piano?.length : bars.every(notes => !notes.length)
+  const sounding = roll?.blocks.filter(({ note }) => note.time <= time && time < note.time + note.duration)
+    .map(({ note }) => pitchName(note.midi)).join(' · ')
   const hasGestures = useMemo(() => bars.some(bar => bar.some(n => n.technique)), [bars])
   const bends = useMemo(() => bars.flatMap(bar => bar.filter(n => n.technique === 'bend' && !n.muted)), [bars])
   const estimates = useMemo(() => visible.flatMap(bar => bar.notes.filter(n => n.estimate)), [visible])
   const audioOnly = estimates.every(n => n.estimate === 'audio')
+  const jumpToCheck = visible.some(bar => bar.notes.some(n => n.review === 'jump'))
   const quiet = part === 'lead' && visible.every(bar => !bar.notes.length) &&
     (empty || !ranges.some(r => r.start < end * seconds && r.end > page * seconds))
   const upcoming = ranges.find(r => r.start >= page * seconds)
@@ -101,14 +111,15 @@ export function Tablature({ title, bars, chords, prefs, time, seek, settings, pa
     seek(t)
   }
 
-  return <section className="tablature" aria-label="Tablature de guitare">
+  return <section className="tablature" data-instrument={part}
+    aria-label={keyboard ? 'Grille de piano' : part === 'bass' ? 'Tablature de basse' : 'Tablature de guitare'}>
     <div className="tab-tools">
-      <h2>Tablature</h2>
-      <button className="config" onClick={settings} title="Régler l’accordage et la synchronisation">
-        <SlidersHorizontal /><span>{name}{capo > 0 && ' · Capo ' + capo}</span>
+      <h2>{keyboard ? 'Piano' : 'Tablature'}</h2>
+      <button className="config" onClick={settings} title={keyboard || part === 'bass' ? 'Régler le tempo et la synchronisation' : 'Régler l’accordage et la synchronisation'}>
+        <SlidersHorizontal /><span>{keyboard ? beats + '/4' : name}{capo > 0 && ' · Capo ' + capo}</span>
       </button>
-      <button className={'pencil' + (correct ? ' on' : '')} title="Corriger une note" aria-pressed={correct}
-        onClick={() => setCorrect(!correct)}><Pencil /><span>{correct ? 'Terminer' : 'Corriger'}</span></button>
+      {!keyboard && <button className={'pencil' + (correct ? ' on' : '')} title="Corriger une note" aria-pressed={correct}
+        onClick={() => setCorrect(!correct)}><Pencil /><span>{correct ? 'Terminer' : 'Corriger'}</span></button>}
       {chords.length > 0 && <label className="chord-menu" title="Aller à un accord estimé">
         <Music2 /><span>Accords</span><ChevronDown />
         <select aria-label="Aller à un accord" value="" onChange={event => jump(+event.target.value)}>
@@ -116,29 +127,50 @@ export function Tablature({ title, bars, chords, prefs, time, seek, settings, pa
           {choices}
         </select>
       </label>}
+      {lyrics && <LyricsToggle lyrics={lyrics} />}
+      <div className="tab-offset" role="group" aria-label="Décalage de la tablature">
+        <span>Décalage</span>
+        <div>
+          <button title="Avancer la tablature de 50 ms (Maj + ←)" aria-label="Avancer la tablature de 50 ms"
+            disabled={offset <= -5000} onClick={() => setOffset(Math.max(-5000, offset - 50))}><Minus /></button>
+          <button className="mono" title="Réinitialiser le décalage" onClick={() => setOffset(0)}
+            data-adjusted={offset !== 0} aria-live="polite" aria-atomic="true">
+            {offset > 0 ? '+' : ''}{offset} ms
+          </button>
+          <button title="Retarder la tablature de 50 ms (Maj + →)" aria-label="Retarder la tablature de 50 ms"
+            disabled={offset >= 5000} onClick={() => setOffset(Math.min(5000, offset + 50))}><Plus /></button>
+        </div>
+      </div>
       <div className="zoom">
         <button className="icon-btn" title="Zoom arrière" disabled={zoom === 0} onClick={() => setZoom(zoom - 1)}><Minus /></button>
         <button title="Réinitialiser le zoom" className="mono" onClick={() => setZoom(1)}>{zooms[zoom]}%</button>
         <button className="icon-btn" title="Zoom avant" disabled={zoom === zooms.length - 1} onClick={() => setZoom(zoom + 1)}><Plus /></button>
       </div>
-      <button className="btn export" title="Exporter la tablature en texte" disabled={empty}
-        onClick={() => save(title, exportText(title, bars, midi, capo, bpm, beats, chords))}>
+      <button className="btn export" title={keyboard ? 'Exporter les notes du piano en texte' : 'Exporter la tablature en texte'} disabled={empty}
+        onClick={() => piano ? save(title + ' - Piano', exportPiano(title, piano, bpm, beats)) :
+          save(title + (part === 'bass' ? ' - Basse' : ''), exportText(title, bars, midi, capo, bpm, beats, chords))}>
         <Download /><span>Exporter</span>
       </button>
     </div>
     {correct && <p className="annotation">Choisissez une note pour modifier sa corde, sa case ou son geste.</p>}
+    {undo && <div role="status" className="review-undo">Mesure {undo.measure} corrigée
+      <button onClick={undo.restore}>Annuler les corrections</button>
+    </div>}
+    {!correct && jumpToCheck && <p className="estimate-key"><b>?</b> Grand saut de case à vérifier. Comparez avec la piste isolée ou la vidéo.</p>}
     {!correct && estimates.length > 0 && <p className="estimate-key">
       <i />{audioOnly ? 'Cases estimées par le son · Aucun repère vidéo fiable sur ces mesures.' :
         estimates.some(n => n.estimate === 'memory') ? 'Cases estimées · Les dernières positions visibles servent de repère pendant 3 s.' :
           'Cases estimées · Un repère vidéo est disponible sur certaines notes.'}
     </p>}
-    {pitch && <PitchCurve pitch={pitch} guitar={guitarPitch} time={time} width={width} visible={visible}
+    {lyrics?.enabled && <LyricsLine lyrics={lyrics} time={Math.round(time * 1e6) / 1e6} offset={offset / 1000} seek={jump} />}
+    {pitch && <PitchCurve pitch={pitch} source={pitchSource} time={time} width={width} visible={visible}
+      review={review && (() => review((current >= page && current < end ? current : page) + 1))}
       seconds={seconds} bends={bends} seek={jump} />}
     <div className={'sheet' + (chords.length ? ' with-chords' : '')}>
-      <div className="strings mono">
+      {keyboard ? <div className="piano-gutter" /> : <div className="strings mono">
         {midi.map((n, s) => <span key={s}>{label(n, s)}</span>)}
-      </div>
-      <div ref={holder} className="bars">
+      </div>}
+      <div ref={holder} className="bars" style={roll && { '--keys': roll.keys.length } as React.CSSProperties}>
         {visible.map(({ notes, index, positions, xAt, timeAt, font }) => {
           const active = current === index && time >= 0
           const x = active ? Math.min(100, 100 * xAt(Math.max(index * seconds, time))) : 0
@@ -152,7 +184,7 @@ export function Tablature({ title, bars, chords, prefs, time, seek, settings, pa
               jump(index * seconds)
             }}>{String(index + 1).padStart(2, '0')}</button>
             <div className="staff">
-              {midi.map((_, n) => <i className="line" key={n} />)}
+              {!keyboard && midi.map((_, n) => <i className="line" key={n} />)}
               {Array.from({ length: beats - 1 }, (_, n) =>
                 <i className="beat" key={n} style={{ left: (n + 1) / beats * 100 + '%' }} />)}
               {active && <div className="cursor" style={{ left: x + '%' }} />}
@@ -174,11 +206,12 @@ export function Tablature({ title, bars, chords, prefs, time, seek, settings, pa
                 const position = note.muted ? 'étouffée' : 'case ' + note.fret
                 const origin = note.estimate && { image: 'le manche visible', memory: 'la dernière position visible', audio: 'le son' }[note.estimate]
                 return <button key={note.time + ':' + note.string}
-                  data-tab={fretText(note)} data-estimate={note.estimate}
+                  data-tab={fretText(note)} data-estimate={note.estimate} data-review={note.review}
                   title={`Corde ${note.string + 1}, ${position}${gesture} · ${clock(note.time)}` +
-                    (origin ? ' · Case estimée d’après ' + origin : '')}
+                    (origin ? ' · Case estimée d’après ' + origin : '') +
+                    (note.review === 'jump' ? ' · Grand saut de case à vérifier' : '')}
                   className={'fret mono' + (struck ? ' struck' : '')}
-                  style={{ left: positions.get(note.time)! * 100 + '%', top: note.string * 20 + '%', fontSize: font }}
+                  style={{ left: positions.get(note.time)! * 100 + '%', top: 'calc(var(--step) * ' + note.string + ')', fontSize: font }}
                   onClick={e => { e.stopPropagation(); if (correct) edit(note); else jump(note.time) }}>
                   {note.muted ? 'x' : note.fret}{note.label?.endsWith('*') && <sup>*</sup>}
                 </button>
@@ -186,10 +219,12 @@ export function Tablature({ title, bars, chords, prefs, time, seek, settings, pa
             </div>
           </div>
         })}
+        {roll && <PianoRoll roll={roll} time={time} width={width} seek={jump} empty={empty} />}
       </div>
       {quiet ? upcoming ? <button className="empty" onClick={() => jump(upcoming.start)}>Solo suivant · {clock(upcoming.start)} <ChevronRight /></button> :
         <span className="empty">{empty ? 'Aucun solo détecté. Ajustez les passages.' : 'Fin des solos'}</span> :
-        empty && <button className="empty" onClick={settings}>Aucune note jouable. Ajustez l’accordage.</button>}
+        empty && part === 'bass' ? <span className="empty">Aucune note de basse jouable en Mi La Ré Sol.</span> :
+        empty && !keyboard && <button className="empty" onClick={settings}>Aucune note jouable. Ajustez l’accordage.</button>}
     </div>
 
     <div className="tab-bottom">
@@ -199,6 +234,7 @@ export function Tablature({ title, bars, chords, prefs, time, seek, settings, pa
         <button className="icon-btn" title="Page suivante" disabled={end === bars.length} onClick={() => move(1)}><ChevronRight /></button>
       </div>
       {hasGestures && <GestureLegend />}
+      {roll && <span className="piano-reading mono">{sounding || 'Piano isolé'}</span>}
       <button className="follow" role="switch" aria-checked={pinned === null}
         onClick={() => setPinned(pinned === null ? page : null)}>
         <span>Défilement auto</span><i />

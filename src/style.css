@@ -167,7 +167,7 @@ h2 { font: 770 22px/1.35 var(--display); letter-spacing: -.8px }
 .config { color: #bbbcc3; font-size: 14px; font-weight: 510; gap: 8px }
 .config::before { content: ''; height: 20px; width: 1px; background: #38393f; margin-right: 12px }
 .config svg { width: 16px; height: 16px }
-.zoom { margin-left: auto; color: #c3c4ca; gap: 3px }
+.zoom { color: #c3c4ca; gap: 3px }
 .zoom .mono { width: 44px; font-size: 13px }
 .zoom svg { width: 17px; height: 17px }
 .export { font-size: 13px; height: 36px; background: #232529; border-color: #393b3e }
@@ -184,6 +184,7 @@ h2 { font: 770 22px/1.35 var(--display); letter-spacing: -.8px }
   height: calc(var(--step) * 5); position: relative; display: flex; flex-direction: column;
   justify-content: space-between; border-left: 1px solid #73767d;
 }
+.tablature[data-instrument=bass] .staff { height: calc(var(--step) * 3) }
 .measure:last-child .staff { border-right: 1px solid #73767d }
 .line { height: 1px; background: #484b51 }
 .line:nth-child(4), .line:nth-child(5), .line:nth-child(6) { background: #53555b }
@@ -493,6 +494,8 @@ option { background: var(--surface); color: #eee }
 }
 .fret[data-estimate]::after { content: ''; position: absolute; bottom: -1px; right: 0 }
 .fret[data-estimate].struck::after { background: #856128 }
+.estimate-key b, .fret[data-review="jump"]::before { color: #ffba76; font-weight: 700 }
+.fret[data-review="jump"]::before { content: '?'; position: absolute; top: -4px; left: 100%; font-size: 11px }
 @media (min-width: 1000px) and (max-height: 830px) {
   main:has(.parts) { padding-block: 18px }
   .source-details + h1 { font-size: clamp(23px, 2.1vw, 28px); margin-block: 5px 10px }
@@ -511,6 +514,17 @@ option { background: var(--surface); color: #eee }
 .separating svg { color: var(--accent); width: 16px }
 .separating button { font-size: 13px; margin-left: 8px; color: #e6e7ea }
 .separating button:hover { color: var(--accent) }
+.separation-status { flex: 1 1 460px; max-width: 650px; gap: 16px }
+.separation-status > div { flex: 1; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px 12px }
+.separation-status [role=status] { color: #eceef0; font-size: 14px; font-weight: 600 }
+.separation-status .mono { color: var(--accent); white-space: nowrap; font-size: 12px }
+.separation-status progress { grid-column: 1/-1; width: 100%; height: 6px; accent-color: var(--accent) }
+.separation-status small { grid-column: 1/-1; font-size: 13px; line-height: 1.4 }
+@media (max-width: 480px) {
+  .separation-status { align-items: flex-start }
+  .separation-status > div { grid-template-columns: 1fr }
+  .separation-status button { padding-block: 4px }
+}
 .mixer { flex-wrap: wrap; justify-content: flex-end; max-width: 100% }
 .expand-mix[aria-expanded=true] .caret { transform: rotate(180deg) }
 .channels {
@@ -610,6 +624,7 @@ option { background: var(--surface); color: #eee }
 .sync-tab { background: #c1fa580c; border-color: #c1fa5840; border-radius: 8px }
 .sync-tab:enabled:hover { background: #c1fa581b; border-color: #c1fa5880 }
 .sync-tab svg, .sync-status svg { width: 16px; height: 16px }
+dialog:has(.setup-sync) { width: min(94vw, 564px) }
 .setup-sync strong { font-size: 15px }
 .setup-sync ol { padding-left: 19px; color: #d3d5da; font-size: 14px; line-height: 1.5 }
 .setup-sync li + li { margin-top: 8px }
@@ -670,6 +685,19 @@ main:has(.side-by-side) .measure.active::before { inset-block: 7px }
   .source-details .split-toggle { margin-left: auto }
 }
 
+/* Fenêtre de droite sur un écran de portable. Garder la courbe ouverte
+   et les six cordes visibles sans réduire la taille des chiffres. */
+@media (min-width: 620px) and (max-height: 780px) {
+  main:has(.side-by-side) { padding-block: 6px }
+  .workspace.side-by-side { row-gap: 6px }
+  .workspace.side-by-side .waveform { height: 28px }
+  .side-by-side + .parts { margin-block: 5px }
+  main:has(.side-by-side) .tab-tools { padding-block: 5px }
+  .side-by-side ~ .tablature .pitch { padding-bottom: 6px }
+  .side-by-side ~ .tablature .pitch-head { padding-top: 2px }
+  .side-by-side ~ .tablature .pitch-plot { margin-top: 0; height: clamp(68px, 10.5vh, 82px) }
+}
+
 /* Un seul onglet. Le lecteur garde le même nœud lorsque la grille change. */
 .window-toggle { height: 32px; padding-inline: 8px; gap: 5px; font-size: 12px }
 .window-toggle svg { width: 16px; height: 16px }
@@ -713,6 +741,38 @@ main:has(.side-by-side) .measure.active::before { inset-block: 7px }
   .workspace.in-tab { display: flex; flex-direction: column; gap: 12px; align-items: stretch }
   .in-tab .waveform { height: 32px }
   .in-tab .transport { gap: 6px }
+}
+
+.tablature { container-type: inline-size }
+.tab-offset, .tab-offset > div { display: flex; align-items: center }
+.tab-offset { gap: 9px; color: #c3c4ca; margin-left: auto; font-size: 13px; font-weight: 550 }
+.tab-offset > div { background: #111215; border: 1px solid #34363b; border-radius: 8px }
+.tab-offset button { height: 30px; width: 30px; border-radius: 7px }
+.tab-offset button:hover:enabled { color: var(--accent); background: #ffffff0d }
+.tab-offset button.mono { font-size: 12px; color: #e4e6ec; width: 64px; white-space: nowrap }
+.tab-offset button[data-adjusted=true] { color: var(--accent) }
+.tab-offset svg { height: 15px; width: 15px }
+@container (max-width: 1000px) {
+  .tab-tools { gap: 12px }
+  .tab-tools .config::before { display: none }
+}
+@container (max-width: 980px) {
+  .tab-tools .pencil span, .tab-tools .chord-menu span, .tab-tools .chord-menu svg:last-of-type { display: none }
+}
+@container (max-width: 780px) {
+  .tab-tools .config span, .tab-tools .export span { display: none }
+  .tab-tools .export { padding-inline: 8px }
+  .tab-tools { gap: 7px }
+}
+@container (max-width: 635px) {
+  .tab-tools { flex-wrap: wrap; row-gap: 6px }
+  .tab-tools .zoom { margin-left: auto }
+  .tab-offset { flex-basis: 100%; order: 1; justify-content: space-between }
+  .tab-offset button { width: 36px }
+}
+@container (max-width: 380px) {
+  .tab-tools { column-gap: 3px }
+  .tab-tools .zoom .mono { display: none }
 }
 
 /* The trace and the six strings share their horizontal bounds. */
@@ -772,6 +832,10 @@ main:has(.side-by-side) .measure.active::before { inset-block: 7px }
 .extension-files a.preferred:hover { background: #d3ff82 }
 .extension-files svg { width: 17px; height: 17px }
 .extension-files small { font: 500 11px var(--mono); opacity: .73 }
+@media (max-width: 580px) {
+  .extension-files { flex-direction: column; gap: 8px }
+  .extension-files a { flex: auto }
+}
 .setup-sync details { border-block: 1px solid var(--border); padding-block: 12px }
 .setup-sync details + details { border-top: 0 }
 .setup-sync summary { font-weight: 600; font-size: 14px; cursor: pointer }
@@ -787,7 +851,127 @@ main:has(.side-by-side) .measure.active::before { inset-block: 7px }
   .install-extension { width: 30px }
 }
 @media (max-width: 370px) {
+  .top:has(.install-extension) { column-gap: 4px }
   .actions:has(.install-extension) { gap: 5px }
+  .actions:has(.install-extension) .import::after { margin-left: 4px }
   .install-extension { width: 26px }
   .extension-files a { gap: 5px }
 }
+
+.lyrics-toggle { color: #c3c4ca; gap: 6px; height: 32px; font-weight: 550; border-radius: 6px }
+.lyrics-toggle:is(:hover, [aria-pressed=true]) { color: var(--accent) }
+.lyrics-toggle svg { width: 16px; height: 16px }
+.lyrics-line {
+  display: grid; place-items: center; min-height: 46px; padding: 8px var(--side);
+  text-align: center; color: var(--muted); font-size: 13px; overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border); background: #16171a;
+}
+.lyrics-line p { max-width: 100%; color: #e8e9ed; font-size: clamp(16px, 2cqw, 19px); line-height: 1.5 }
+.lyrics-line p button { display: inline; font: inherit; font-weight: 580; max-width: 100% }
+.lyrics-line button:hover { text-decoration: underline; text-underline-offset: 4px }
+.lyrics-line button[aria-current=true] { color: var(--accent) }
+.lyrics-line .upcoming { font-weight: 500; line-height: 1.4; max-width: 100%; min-width: 0 }
+.lyrics-line .upcoming .mono { flex-shrink: 0; white-space: nowrap; font-size: 12px; color: #c7cbd3 }
+.lyrics-line > span button { display: inline; margin-left: 8px; color: var(--accent) }
+@container (max-width: 1140px) {
+  .tab-tools:has(.lyrics-toggle) { gap: 10px }
+  .tab-tools:has(.lyrics-toggle) .config::before { display: none }
+}
+@container (max-width: 880px) {
+  .lyrics-toggle { padding-inline: 5px }
+  .lyrics-toggle span { display: none }
+}
+@container (max-width: 700px) {
+  .tab-tools:has(.lyrics-toggle) { gap: 4px }
+  .tab-tools:has(.lyrics-toggle) .zoom .mono { display: none }
+}
+@container (max-width: 400px) {
+  .tab-tools:has(.lyrics-toggle) { column-gap: 3px }
+  .tab-tools:has(.lyrics-toggle) h2 { font-size: 16px; margin-right: 0 }
+  .tab-tools:has(.lyrics-toggle) :is(.config, .pencil, .chord-menu, .lyrics-toggle) { padding-inline: 3px }
+}
+
+/* Piano, one chromatic row per key. The measures share the tab's time axis. */
+.piano-gutter { width: var(--gutter); flex-shrink: 0 }
+.tablature[data-instrument=piano] .bars {
+  position: relative; --roll-height: clamp(220px, calc(var(--keys) * 17px), 382px);
+}
+.tablature[data-instrument=piano] .staff { height: var(--roll-height); border-color: #676b70 }
+.tablature[data-instrument=piano] .cursor { z-index: 3 }
+.piano-roll {
+  position: absolute; inset: calc(var(--above) + var(--harmony, 0px)) 0 auto; height: var(--roll-height);
+  display: flex; flex-direction: column; pointer-events: none; box-shadow: inset 0 1px #ffffff18;
+}
+.piano-lane { position: relative; flex: 1; background: #ffffff04; box-shadow: inset 0 -1px #ffffff0a }
+.piano-lane[data-black=true] { background: #0003 }
+.piano-lane[data-c=true] { box-shadow: inset 0 -1px #ffffff34 }
+.piano-key {
+  position: absolute; right: 100%; margin-right: 1px; width: calc(var(--gutter) - 13px); max-width: 46px; height: 100%;
+  color: #24292c; display: flex; align-items: center; justify-content: flex-end; padding-right: 4px;
+  font-size: 10px; letter-spacing: -.5px; background: #ccd0d1; box-shadow: inset 0 -1px #777a7b;
+  border-radius: 0 2px 2px 0;
+}
+.piano-lane[data-black=true] .piano-key { background: #121418; color: #c9cdd0; width: min(33px, var(--gutter) - 14px); box-shadow: none; right: calc(100% + min(12px, var(--gutter) - 31px)); font-size: 9px; padding-right: 3px }
+.piano-lane[data-c=true] .piano-key { font-weight: 600 }
+.piano-lane[data-black=true]::before { content: ''; position: absolute; right: 100%; margin-right: 1px; background: #ced2d3; height: 100%; width: min(12px, var(--gutter) - 31px) }
+.piano-lane[data-active=true] { background: #c1fa5812 }
+.piano-lane[data-active=true] .piano-key { background: var(--accent) }
+.piano-lane[data-black=true][data-active=true] .piano-key { background: var(--accent); color: #111 }
+.piano-roll button { pointer-events: auto }
+.piano-note {
+  position: absolute; height: calc(100% / var(--keys) - 1px); min-width: 2px; overflow: hidden;
+  /* Separate repeated attacks without shortening the clickable duration. */
+  padding-right: 1px; border-radius: 3px; background-clip: content-box; background-color: #74d9c4; color: #0c3028;
+  font-size: 10px; font-weight: 600; white-space: nowrap;
+}
+.piano-note[data-held=true] { border-radius: 0 3px 3px 0 }
+.piano-note[data-continues=true] { padding-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0 }
+.piano-note[aria-current=true], .piano-note:hover, .piano-note:focus-visible { background-color: var(--accent); color: #16220b; z-index: 2 }
+.piano-reading { color: #74d9c4; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+@container (max-width: 635px) {
+  .piano-reading { display: none }
+  .piano-key { width: calc(var(--gutter) - 5px) }
+}
+
+/* A review always starts on the pitch curve and affects one guitar measure. */
+.pitch-head .review-button { color: #d3d5d9; padding: 0 5px }
+.pitch-head .review-button svg { color: var(--accent) }
+.review-undo, .guitar-review [role=status] { display: flex; align-items: center; gap: 9px; font-size: 13px }
+.review-undo { flex-wrap: wrap; padding: 12px var(--side) 4px; color: var(--muted) }
+.review-undo button, .review-measure button, .review-back { color: var(--accent); font-size: 13px }
+@container (max-width: 720px) {
+  .pitch-head:has(.review-button) .pitch-source, .review-button span span { display: none }
+}
+@container (max-width: 450px) {
+  .pitch-head:has(.review-button) { flex-wrap: wrap; row-gap: 0 }
+  .pitch-head:has(.review-button) .pitch-reading { min-height: 22px; justify-content: flex-end; width: 100% }
+}
+dialog:has(.guitar-review) { width: min(94vw, 524px) }
+.guitar-review, .review-result { display: grid; gap: 15px; grid-template-columns: minmax(0, 1fr) }
+.guitar-review p { margin: 0; overflow-wrap: anywhere }
+.guitar-review code { color: #f0f0f3; font: 500 13px var(--mono) }
+.review-measure, .review-measure label, .review-images { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600 }
+.review-measure { flex-wrap: wrap }
+.review-measure button { margin-left: auto }
+.review-measure > span { font-size: 13px; font-weight: 500; color: var(--muted) }
+.review-measure input, .guitar-review textarea {
+  color: inherit; background: var(--bg); border: 1px solid #36383e; border-radius: 7px; padding: 9px;
+}
+.review-measure input { width: 82px; height: 38px }
+.review-images { cursor: pointer }
+.review-images input { accent-color: var(--accent); width: 17px; height: 17px; flex-shrink: 0 }
+.guitar-review audio { width: 100%; height: 42px }
+.review-frames { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px }
+.review-frames img { width: 100%; height: auto; max-height: 96px; object-fit: contain; border-radius: 4px; background: var(--bg) }
+.guitar-review [role=alert] { color: #ffa58e }
+.guitar-review details { padding-top: 13px; border-top: 1px solid var(--border) }
+.guitar-review summary { font-size: 14px; font-weight: 600; cursor: pointer }
+.guitar-review details > :not(summary) { margin-top: 12px }
+.guitar-review .btn { font-size: 13px; text-decoration: none; width: 100% }
+.guitar-review textarea { width: 100%; display: block; font: 500 12px/1.5 var(--mono); resize: vertical }
+.guitar-review .primary { line-height: 1.25; padding: 9px 14px }
+.review-result { font-size: 14px }
+.review-result > div { display: grid; gap: 6px; border-top: 1px solid var(--border); padding-top: 12px }
+.review-result span { color: var(--muted) }
+.review-result span + span { display: flex; align-items: center; gap: 6px; color: var(--accent) }
+.review-result span svg { width: 16px; height: 16px }

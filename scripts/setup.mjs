@@ -9,7 +9,7 @@ const run = (bin, ...args) => {
 
 const python = '.venv/bin/python'
 if (process.argv.includes('--if-needed') && existsSync(python) &&
-  spawnSync(python, ['-c', 'import fastapi, uvicorn, multipart, yt_dlp, numpy, imageio_ffmpeg, onnxruntime, cv2, importlib.util; assert importlib.util.find_spec("mediapipe")']).status === 0) {
+  spawnSync(python, ['-c', 'import fastapi, uvicorn, multipart, yt_dlp, numpy, imageio_ffmpeg, onnxruntime, cv2, importlib.util; assert all(importlib.util.find_spec(p) for p in ("mediapipe", "faster_whisper"))']).status === 0) {
   process.exit(0)
 }
 const usingUv = spawnSync('uv', ['--version']).status === 0

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Track } from './music'
-import type { TabNote } from './fingering'
-import { TabSound } from './tabSound'
+import { TabSound, type PlayableNote } from './tabSound'
 import { useYouTubeTab } from './useYouTubeTab'
 
 let youtubeScript: Promise<void> | undefined
@@ -36,7 +35,7 @@ function youtubeError(code: number) {
   }
 }
 
-export function usePlayer(track: Track, initial: number, notes: TabNote[], offset: number) {
+export function usePlayer(track: Track, initial: number, notes: PlayableNote[], offset: number, setOffset: (ms: number) => void, scoreReady: boolean) {
   const local = useRef<HTMLVideoElement>(null)
   const embed = useRef<HTMLDivElement>(null)
   const youtube = useRef<YT.Player | null>(null)
@@ -73,7 +72,7 @@ export function usePlayer(track: Track, initial: number, notes: TabNote[], offse
     setRates(defaultRates)
     setPlaying(false)
     setStemClock(null)
-  })
+  }, setOffset)
   // Only one playback clock may run. Detach a working iframe as well when
   // switching to the official tab, and rebuild it at the last known time.
   const fallback = track.kind === 'youtube' && (!!error || !!stemClock || tab.linked || tab.pending)
@@ -258,7 +257,7 @@ export function usePlayer(track: Track, initial: number, notes: TabNote[], offse
   }
 
   function toggle() {
-    if (!ready && !fallback) return
+    if ((!ready && !fallback) || (practice && !scoreReady)) return
     if (playing) return pause()
     if (time >= duration - 0.02) seek(loop?.from ?? 0)
     play()
@@ -323,7 +322,7 @@ export function usePlayer(track: Track, initial: number, notes: TabNote[], offse
   }, [duration, playing, ready, loop, stemClock])
 
   return {
-    local, embed, youtube, tab, time, ready: (ready || fallback) && !tab.pending, error, playing, stalled, seek, toggle, pause, stemClock, listenToStems,
+    local, embed, youtube, tab, time, ready: (ready || fallback) && !tab.pending && (!practice || scoreReady), error, playing, stalled, seek, toggle, pause, stemClock, listenToStems,
     fallback, practice, soundError, retryYouTube,
     rates, speed, changeRate, volume, changeVolume, loop, markLoop,
   }

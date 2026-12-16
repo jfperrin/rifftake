@@ -119,3 +119,29 @@ class SeparationTests(unittest.TestCase):
             separate.process(self.make_source(1.05), self.folder / "guitar.wav", self.folder)
         self.assertEqual(self.model.calls, 0)
         self.assertEqual(list(self.folder.iterdir()), [self.folder / "input.media"])
+
+    def test_progress_counts_only_finalized_frames_and_completed_mp3s(self):
+        source = self.make_source(.4)
+        path = self.folder / server.PROGRESS_FILE
+        inference, encodings = [], []
+        predict, ffmpeg = self.model.run, separate.ffmpeg
+
+        def watch_model(*args):
+            inference.append(json.loads(path.read_bytes()))
+            return predict(*args)
+
+        def watch_encoder(*args):
+            if args[-1].endswith(".mp3"):
+                encodings.append(json.loads(path.read_bytes()))
+            ffmpeg(*args)
+
+        with patch.multiple(separate, SIZE=4096, OVERLAP=1024, ffmpeg=watch_encoder), \
+                patch.object(self.model, "run", watch_model):
+            separate.process(source, self.folder / "guitar.wav", self.folder)
+
+        # Minus half an overlap at the left edge, then one stride each.
+        positions = [0, 2560, 5632, 8704, 11776, 14848]
+        self.assertEqual(inference, [{"processed": n / separate.RATE, "total": .4} for n in positions])
+        encodings.append(json.loads(path.read_bytes()))
+        self.assertEqual(encodings, [{"processed": .4, "total": .4, "encoded": n} for n in range(8)])
+        self.assertFalse(path.with_suffix(".tmp").exists())

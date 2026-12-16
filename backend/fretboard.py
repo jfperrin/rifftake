@@ -177,6 +177,89 @@ def _wire_support(gray, board):
     return float(hits.mean()) if hits.sum() >= 4 else 0.
 
 
+def _wire_scale(gray, origin, axis, across, size):
+    """Find a scale length that explains a run of contracting fret spacings."""
+    # Sample along the strings, using the observed angle of the nut to
+    # compensate for a camera that isn't square to the face of the neck.
+    x = np.arange(int(size * 12))
+    strip = (origin + x[:, None, None] * axis
+             + np.linspace(-.37, .37, 21)[None, :, None] * size * across)
+    samples = cv2.remap(gray, strip.astype(np.float32), None, cv2.INTER_LINEAR).astype(float)
+    radius = max(3, round(size * .065))
+    left = np.roll(samples, radius, axis=0)
+    right = np.roll(samples, -radius, axis=0)
+    contrast = np.maximum(samples - np.maximum(left, right), np.minimum(left, right) - samples)
+    # Use the median so strings and decorative inlays cannot pass as wires.
+    profile = np.median(contrast, axis=1)
+    peaks = np.flatnonzero((profile > 15) & (profile > np.roll(profile, 1))
+                           & (profile >= np.roll(profile, -1)) & (x > size * .4))
+    if not 8 <= len(peaks) <= 80:
+        return None
+    lengths = np.arange(round(size * 10), round(size * 18), 2)
+    predicted = lengths[:, None] * WIRES[None, 1:15]
+    distance = np.abs(predicted[..., None] - peaks).min(axis=2)
+    weights = np.maximum(0, 1 - (distance / max(4, size * .07)) ** 2)
+    best = weights.sum(axis=1).argmax()
+    hits = weights[best] > 0
+    if hits.sum() < 8 or hits[:5].sum() < 2 or weights[best].sum() < 6.5:
+        return None
+    return lengths[best], float(weights[best].mean())
+
+
+def _from_nut(gray):
+    """Close-ups with ornate inlays can instead be anchored by the nut."""
+    h, w = gray.shape
+    scale = 640 / w
+    small = cv2.resize(gray, (640, round(h * scale)), interpolation=cv2.INTER_AREA)
+    segments = cv2.createLineSegmentDetector(0).detect(small)[0]
+    if segments is None:
+        return None
+    lines = segments.reshape(-1, 2, 2) / scale
+    dx, dy = (lines[:, 1] - lines[:, 0]).T
+    long = (np.abs(dx) > .17 * w) & (np.abs(dy) < .7 * np.abs(dx))
+    if long.sum() < 2:
+        return None
+    slope = dy[long] / dx[long]
+    x, y = lines[long, 0].T
+    lengths = np.hypot(dx, dy)
+    nuts = ((lengths > .042 * w) & (lengths < .14 * w) & (np.abs(dx) < .8 * np.abs(dy))
+            & (lines[:, :, 0].min(axis=1) > .55 * w))
+    for edge in lines[nuts]:
+        a, b = sorted(edge, key=lambda p: p[1])
+        center = (a + b) / 2
+        size = np.linalg.norm(b - a)
+        across = (b - a) / size
+        # Both long edges must meet the ends of the nut and diverge
+        # slightly toward the body. The headstock diverges the other way.
+        height = y + (center[0] - x) * slope - center[1]
+        top = np.argmin(abs(height + size / 2))
+        bottom = np.argmin(abs(height - size / 2))
+        taper = slope[top] - slope[bottom]
+        if (abs(height[top] + size / 2) > .18 * size or abs(height[bottom] - size / 2) > .18 * size
+                or not .008 < taper < .085):
+            continue
+        axis = np.array([-1., -.5 * (slope[bottom] + slope[top])])
+        axis /= np.linalg.norm(axis)
+        if abs(axis @ across) > .28:
+            continue
+        # Locate the fretboard side of a bright nut, regardless of which
+        # edge the line detector returned. A thin fret is not a nut.
+        offsets = np.arange(-round(.15 * size), round(.15 * size) + 1)
+        strip = center + np.linspace(-.4, .4, 21)[:, None, None] * size * across + offsets[:, None] * axis
+        profile = np.median(cv2.remap(gray, strip.astype(np.float32), None, cv2.INTER_LINEAR), axis=0)
+        bright = offsets[profile >= profile.max() - 42]
+        if profile.max() < 155 or len(bright) < 3 or bright[-1] - bright[0] > .14 * size:
+            continue
+        nut = center + axis * bright[-1]
+        match = _wire_scale(gray, nut, axis, across, size)
+        if match:
+            length, support = match
+            normal = np.array([axis[1], -axis[0]])
+            width = np.array([size, taper * length * axis[0] ** 2])
+            return Fretboard(nut, axis * length, normal, width, .4 + .55 * support)
+    return None
+
+
 def detect_fretboard(rgb: np.ndarray) -> Fretboard | None:
     """Return a frame-specific calibration, or None without adequate landmarks."""
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
@@ -201,4 +284,4 @@ def detect_fretboard(rgb: np.ndarray) -> Fretboard | None:
         confidence = .65 * support + .20 * min(1., strength * 2) + .15 * wires
         if wires >= .4 and confidence >= .55:
             return Fretboard(nut, axis, normal, width, float(confidence))
-    return None
+    return _from_nut(gray)

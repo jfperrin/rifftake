@@ -102,6 +102,72 @@ test('avoids a long slide by anticipating the next note', () => {
   assert.equal(toTab([note(67), note(74, 3)])[0].fret, 3)
 })
 
+test('spreads out a fast shift and keeps competing hand positions through an open string', () => {
+  const phrase = [note(43), note(67, .2), note(84, .4)]
+  const result = toTab(phrase)
+  assert.deepEqual(result.map(n => n.midi), [43, 67, 84])
+  assert.deepEqual(result.map(n => n.fret), [3, 12, 20])
+  const overBass = toTab([note(67), note(40, .1), note(84, .2), note(40, .3), note(67, .4)])
+  assert.deepEqual(overBass.map(n => n.fret), [17, 0, 20, 0, 17])
+  assert.ok(overBass.every(n => !n.review))
+})
+
+test('a single video outlier cannot force a 3 to 20 shift, sustained confirmation can', () => {
+  const phrase = [note(43), note(65, .2)]
+  const view = frame(.2, 20, 4)
+  assert.equal(toTab(phrase, undefined, 0, [view, view])[1].fret, 1)
+  assert.equal(toTab([note(43), note(65, .9)], undefined, 0, [frame(.9, 20, 4)])[1].fret, 1)
+  const verified = toTab(phrase, undefined, 0, [view, frame(.28, 20.1, 4)])
+  assert.deepEqual(verified.map(n => n.fret), [3, 20])
+  assert.equal(verified[1].estimate, 'image')
+  assert.equal(verified[1].review, undefined)
+  const reversal = [note(65), note(43, .2)]
+  assert.equal(toTab(reversal, undefined, 0, [frame(0, 20, 4), frame(.08, 20, 4)])[0].fret, 20)
+  assert.equal(toTab(reversal, undefined, 0, [frame(0, 20, 4), frame(.2, 3, 5), frame(.28, 3, 5)])[0].fret, 1)
+})
+
+test('only an unconfirmed rapid shift needs review, respecting slides, rests and the capo', () => {
+  const dropD = [64, 59, 55, 50, 45, 38]
+  const forced = toTab([note(43), note(40, .1), note(86, .2), note(43, .4)], dropD, 2)
+  assert.deepEqual(forced.map(n => n.fret), [3, 0, 20, 3])
+  assert.deepEqual(forced.filter(n => n.review === 'jump').map(n => n.midi), [86])
+  assert.ok(toTab([note(43), note(84, 2)]).every(n => !n.review))
+  const slide = toTab([note(67), { ...note(84, .1), technique: 'slide', fromMidi: 67, fromTime: 0 }])
+  assert.deepEqual(slide.map(n => n.fret), [3, 20])
+  assert.equal(slide[1].technique, 'slide')
+  assert.ok(slide.every(n => !n.review))
+})
+
+test('the isolated guitar can rule out a short high peak between lower notes and restore the whole phrase', () => {
+  // Layla, 2:48. The full mix briefly detected C6, the stem sustained C3
+  // and continued on D3 + A3 + D4. A real C6 has no low-fret substitute.
+  const peak = note(84, 168.356, .302, .44)
+  const mix = [note(62, 167.927), note(48, 168.043, .209, .41), peak,
+    note(50, 168.414), note(62, 168.414)]
+  const original = structuredClone(mix)
+  const stem = [note(48, 168.043, .337, .62), note(50, 168.414), note(57, 168.414), note(62, 168.414)]
+  assert.equal(toTab(mix).find(n => n.midi === 84)?.review, 'jump')
+  const checked = toTab(mix, undefined, 0, [], stem)
+  assert.deepEqual(checked.map(n => [n.midi, n.fret]), [[62, 3], [48, 3], [62, 3], [50, 0]])
+  assert.deepEqual(mix, original)
+  const edited = toTab(mix, undefined, 0, [], stem, n => n.time === peak.time && n.midi === peak.midi)
+  assert.ok(edited.some(n => n.midi === 84))
+  const supported = toTab(mix, undefined, 0, [], [...stem, note(84, 168.38)])
+  const high = supported.find(n => n.midi === 84)
+  assert.equal(high?.fret, 20)
+  assert.equal(high?.review, undefined)
+})
+
+test('a strong or sustained high note, an articulation or silence in the stem is not a rejection', () => {
+  const weak = note(84, .18, .1, .42)
+  const run = (peak: Note, stem = [note(43, 0, .4)]) =>
+    toTab([note(43), peak, note(43, .4)], undefined, 0, [], stem).find(n => n.midi === 84)
+  assert.equal(run({ ...weak, velocity: .75 })?.fret, 20)
+  assert.equal(run({ ...weak, duration: .6 })?.fret, 20)
+  assert.equal(run({ ...weak, technique: 'bend', targetMidi: 86 })?.technique, 'bend')
+  assert.equal(run(weak, [note(43, 1)])?.review, 'jump')
+})
+
 test('places a detected slide and legato chain on one string, retaining their departure notes', () => {
   const phrase: Note[] = [note(67),
     { ...note(74, .2), technique: 'slide', fromMidi: 67, fromTime: 0, confidence: .9 },

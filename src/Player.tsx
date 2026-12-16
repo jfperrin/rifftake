@@ -1,6 +1,6 @@
 import { memo, useRef, useState } from 'react'
 import { AppWindow, AudioLines, ChevronDown, Columns2, Expand, ExternalLink, Gauge, Guitar, Link2, LoaderCircle, Minimize, PanelsTopLeft, RotateCw,
-  Pause, Play, Repeat2, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react'
+  Pause, Piano, Play, Repeat2, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react'
 import type { Player } from './usePlayer'
 import { clock, type Track } from './music'
 import type { Passage } from './passages'
@@ -42,10 +42,10 @@ export function Video({ track, player }: { track: Track; player: Player }) {
     </div>
     return <div className="screen practice">
       <div className="practice-mode"><AudioLines />{player.stemClock ? 'Pistes séparées' :
-        player.soundError ? 'Défilement sans son' : 'Tablature synthétisée'}</div>
+        !ready ? 'En attente de la partition' : player.soundError ? 'Défilement sans son' : 'Tablature synthétisée'}</div>
       {error && <p role="status">{error}</p>}
       <div className="practice-actions">
-        <button className="primary" onClick={player.toggle}>{playing ? <Pause /> : <Play />}
+        <button className="primary" disabled={!ready} onClick={player.toggle}>{playing ? <Pause /> : <Play />}
           {playing ? 'Pause' : player.stemClock ? 'Lire les pistes' : 'Lire la tablature'}</button>
         <a href={url} target="_blank" rel="noreferrer">Ouvrir YouTube <ExternalLink /></a>
       </div>
@@ -137,13 +137,15 @@ function Metronome() {
 type Props = {
   player: Player; track: Track; bpm: number; beats: number
   passages?: Passage[]
+  instrument: 'guitar' | 'bass' | 'piano'; dockPending: boolean
   showSyncHelp: () => void
   inTab: boolean; changeView: () => void
   prev: () => void; next: () => void; settings: () => void
 }
 
-export function Transport({ player, track, bpm, beats, prev, next, settings, passages, showSyncHelp, inTab, changeView }: Props) {
+export function Transport({ player, track, bpm, beats, prev, next, settings, passages, showSyncHelp, inTab, changeView, instrument, dockPending }: Props) {
   const { loop, speed, playing, ready, tab } = player
+  const waitForScore = dockPending && !inTab && !!player.error && tab.canDock && track.kind === 'youtube'
   const syncId = track.kind === 'youtube' && tab.available ? track.videoId : undefined
   const paired = tab.linked || tab.pending
   return <div className="transport">
@@ -163,10 +165,10 @@ export function Transport({ player, track, bpm, beats, prev, next, settings, pas
             <Link2 />Synchroniser YouTube
           </button>}
         {!paired && track.kind !== 'audio' && <button type="button" className="btn split-toggle"
-          data-riffline-here={player.error && tab.canDock && track.kind === 'youtube' ? track.videoId : undefined}
-          data-start={player.time} disabled={!ready && !player.error && !inTab}
+          data-riffline-here={!waitForScore && player.error && tab.canDock && track.kind === 'youtube' ? track.videoId : undefined}
+          data-start={player.time} disabled={waitForScore || !ready && !player.error && !inTab}
           aria-pressed={inTab} onClick={changeView}
-          title={inTab ? 'Replacer la tablature sous la vidéo' : 'Vidéo et tablature dans le même onglet'}>
+          title={waitForScore ? 'Attendez la fin de la transcription' : inTab ? 'Replacer la tablature sous la vidéo' : 'Vidéo et tablature dans le même onglet'}>
           {inTab ? <AppWindow /> : <Columns2 />}{inTab ? 'Vue classique' : 'Vue fractionnée'}
         </button>}
         {track.kind === 'youtube' && <button type="button" className="btn window-toggle"
@@ -179,7 +181,8 @@ export function Transport({ player, track, bpm, beats, prev, next, settings, pas
       {tab.layoutError && <p className="download-error" role="alert">{tab.layoutError}</p>}
       <h1 title={track.title}>{track.title}</h1>
       <div className="meta">
-        <span><Guitar />{track.kind === 'demo' ? 'Guitare électrique' : 'Guitare'}</span>
+        <span>{instrument === 'piano' ? <><Piano />Piano</> : <><Guitar />
+          {instrument === 'bass' ? 'Basse' : track.kind === 'demo' ? 'Guitare électrique' : 'Guitare'}</>}</span>
         <i />
         <button onClick={settings} title="Modifier le tempo estimé"><Metronome />{bpm} BPM</button>
         <i />

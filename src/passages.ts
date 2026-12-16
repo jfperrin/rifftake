@@ -1,7 +1,7 @@
 import type { Note } from './fingering.ts'
 
 export type Passage = { start: number; end: number }
-export type Part = 'mix' | 'guitar' | 'lead' | 'visual'
+export type Part = 'guitar' | 'lead' | 'bass' | 'piano' | 'visual'
 
 export function parseTime(value: string) {
   const match = /^(?:(\d+):)?(\d{1,2}(?:[.,]\d+)?)$/.exec(value.trim())

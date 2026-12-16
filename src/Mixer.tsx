@@ -31,9 +31,9 @@ function StemWave({ peaks, name, player, duration }: {
   </div>
 }
 
-type Props = { id: string; waveforms: Waveforms; player: Player; duration: number; expanded: boolean }
+type Props = { id: string; waveforms: Waveforms; player: Player; duration: number; expanded: boolean; focus: 'guitar' | 'bass' | 'piano' }
 
-export function Mixer({ id, waveforms, player, duration, expanded }: Props) {
+export function Mixer({ id, waveforms, player, duration, expanded, focus }: Props) {
   const audio = useRef<Partial<Record<Stem, HTMLAudioElement | null>>>({})
   const [mix, dispatch] = useReducer(updateMix, undefined, defaultMix)
   const [open, setOpen] = useState(expanded)
@@ -122,7 +122,7 @@ export function Mixer({ id, waveforms, player, duration, expanded }: Props) {
   }
 
   return <>
-    {stems.map(key => <audio key={key} ref={el => { audio.current[key] = el }} preload="auto"
+    {stems.map(key => <audio key={key} ref={el => { audio.current[key] = el }} preload="metadata"
       src={`/api/jobs/${id}/${key}.mp3`} onLoadedMetadata={checkReady} onError={() => setError(true)} />)}
     <div className="mixer">
       {error ? <span role="alert">Son des pistes indisponible. Relancez l’analyse.</span> : <>
@@ -132,7 +132,7 @@ export function Mixer({ id, waveforms, player, duration, expanded }: Props) {
           <Headphones />{stemClock ? player.error ? 'Revenir à la tablature' : 'Revenir à la vidéo'
             : player.fallback ? 'Écouter les pistes' : 'Audio seul'}
         </button>}
-        {!open && <div className="quick-mix">{controls('guitar', true)}</div>}
+        {!open && <div className="quick-mix">{controls(focus, true)}</div>}
         {changed && <button className="icon-btn" title="Réinitialiser le mix" onClick={() => dispatch({ action: 'reset' })}>
           <RotateCcw /></button>}
         <button className="btn prepare expand-mix" aria-expanded={open} aria-controls="channels"

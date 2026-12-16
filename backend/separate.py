@@ -92,7 +92,7 @@ def _waveforms(energy, edges):
     return dict(zip(STEMS, rms.round(5).tolist()))
 
 
-def separate(raw: Path, work: Path):
+def separate(raw: Path, work: Path, progress=None):
     ensure_model()
     options = ort.SessionOptions()
     options.intra_op_num_threads = min(8, os.cpu_count() or 2)
@@ -132,11 +132,15 @@ def separate(raw: Path, work: Path):
             position += len(mix)
             for stream, audio in zip(streams, (*stems, backing)):
                 audio.astype("<f4", copy=False).tofile(stream)
+            if progress:
+                # Count only the finalized overlap-add region, once all
+                # seven streams have received those exact stereo frames.
+                progress(position)
     return HEADROOM / peak, 1. / float(transcription_peak), _waveforms(energy, edges)
 
 
-def write_tracks(work: Path, wav: Path, folder: Path, gain, transcription_gain):
-    for name in (*STEMS, "backing"):
+def write_tracks(work: Path, wav: Path, folder: Path, gain, transcription_gain, progress=None):
+    for encoded, name in enumerate((*STEMS, "backing"), 1):
         path = work / f"{name}.f32"
         source = ["-f", "f32le", "-ac", "2", "-ar", str(RATE), "-i", str(path)]
         if name == "guitar":
@@ -147,10 +151,12 @@ def write_tracks(work: Path, wav: Path, folder: Path, gain, transcription_gain):
         ffmpeg(*source, "-af", f"volume={gain}", "-c:a", "libmp3lame",
                "-b:a", "192k", str(folder / f"{name}.mp3"))
         path.unlink()
+        if progress:
+            progress(encoded)
 
 
 def process(source: Path, wav: Path, folder: Path):
-    from backend.server import LOCAL_INPUT, MAX_SECONDS
+    from backend.server import LOCAL_INPUT, MAX_SECONDS, PROGRESS_FILE
     with tempfile.TemporaryDirectory(dir=folder) as temp:
         work = Path(temp)
         raw = work / "mix.f32"
@@ -161,9 +167,27 @@ def process(source: Path, wav: Path, folder: Path):
             raise TooLong("Durée non prise en charge.")
         if size == 0 or size % FRAME_BYTES:
             raise ValueError("Piste audio vide ou incomplète.")
-        gain, transcription_gain, waveforms = separate(raw, work)
+        total = size // FRAME_BYTES
+        path = folder / PROGRESS_FILE
+
+        def report(processed, encoded=None):
+            update = {"processed": processed / RATE, "total": total / RATE}
+            if encoded is not None:
+                update["encoded"] = encoded
+            # One writer per job. Pollers always see a complete snapshot.
+            temporary = path.with_suffix(".tmp")
+            try:
+                temporary.write_text(json.dumps(update), encoding="utf-8")
+                temporary.replace(path)
+            except OSError:
+                # Progress is optional. Do not lose a successful separation.
+                pass
+
+        report(0)
+        gain, transcription_gain, waveforms = separate(raw, work, report)
         raw.unlink()
-        write_tracks(work, wav, folder, gain, transcription_gain)
+        report(total, 0)
+        write_tracks(work, wav, folder, gain, transcription_gain, lambda n: report(total, n))
         (folder / "waveforms.json").write_text(json.dumps(waveforms, allow_nan=False))
 
 

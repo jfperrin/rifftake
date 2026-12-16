@@ -11,28 +11,28 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from imageio_ffmpeg import get_ffmpeg_exe
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-ROOT = Path(__file__).resolve().parents[1]
+from . import review
+from .astra_key import api_key
+from .media import LOCAL_INPUT, ROOT, MediaError, run
+from .review_media import guitar_clip, video_frames
+
 MAX_BYTES = 200 * 1024**2
 MAX_SECONDS = 15 * 60
 IDLE_SECONDS = 3600
+PROGRESS_FILE = "progress.json"
 INSTRUMENTS = ("guitar", "drums", "bass", "other", "vocals", "piano")
 STEMS = (*INSTRUMENTS, "backing")
-LOCAL_INPUT = (
-    "-protocol_whitelist", "file",
-    "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,wav,mp3,flac,ogg,aac,aiff,avi,asf,mpeg,mpegts",
-)
-SEPARATION_ERROR = (
-    "Impossible d’isoler la guitare. Vérifiez le modèle de séparation "
-    "ou réessayez sans isoler la guitare."
-)
+SEPARATION_ERROR = "Impossible de séparer les pistes. Vérifiez le modèle de séparation et réessayez."
+LYRICS_ERROR = "Impossible de transcrire les paroles. Vérifiez l’installation du modèle vocal et réessayez."
+LYRICS_DOWNLOAD_ERROR = "Impossible de télécharger le modèle vocal. Vérifiez la connexion du serveur et réessayez."
 TOO_LARGE = "Le fichier dépasse la limite de 200 Mio."
 TOO_LONG = "Choisissez un extrait de 15 minutes maximum."
 LIVE_ERROR = "Les diffusions en direct ne sont pas prises en charge. Attendez la publication de la rediffusion."
@@ -61,6 +61,9 @@ class Job:
     expiry: asyncio.TimerHandle | None = None
     task: asyncio.Task | None = None
     id: str = field(default_factory=lambda: uuid4().hex)
+    lyrics: dict | None = None
+    progress_path: Path | None = None
+    reviews: dict[str, review.Review] = field(default_factory=dict)
 
 
 jobs: dict[str, Job] = {}
@@ -70,7 +73,14 @@ def discard(job: Job):
     jobs.pop(job.id, None)
     if job.expiry:
         job.expiry.cancel()
-    if job.stems:
+    if job.task and not job.task.done():
+        job.task.cancel()
+        # A lyrics worker may still have the vocal stem open. The same
+        # cleanup applies to expiry, cache eviction and explicit deletion.
+        if job.stems:
+            stems = job.stems
+            job.task.add_done_callback(lambda _: stems.cleanup())
+    elif job.stems:
         job.stems.cleanup()
 
 
@@ -86,7 +96,10 @@ async def lifespan(app: FastAPI):
     # Avoid loading several copies of the transcription model at once.
     app.state.slot = asyncio.Lock()
     app.state.separation = asyncio.Lock()
+    app.state.lyrics = asyncio.Lock()
     app.state.download = asyncio.Lock()
+    app.state.review = asyncio.Lock()
+    app.state.astra = asyncio.Lock()
     yield
     pending = [job.task for job in jobs.values() if job.task and not job.task.done()]
     for task in pending:
@@ -103,6 +116,10 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 async def invalid_input(request: Request, exc: RequestValidationError):
     detail = ("Sélectionnez un fichier audio ou vidéo." if request.url.path == "/api/upload"
               else "L’identifiant de la vidéo YouTube est invalide.")
+    if request.url.path.endswith("/lyrics"):
+        detail = "La transcription des paroles ne prend aucun paramètre."
+    if "/review" in request.url.path:
+        detail = "Données de la mesure invalides."
     return JSONResponse({"detail": detail}, status_code=422)
 
 
@@ -116,30 +133,11 @@ async def check_request(request: Request, call_next):
             size = request.headers.get("content-length", "")
             if not size.isdecimal() or len(size) > 16:
                 return JSONResponse({"detail": "Taille du fichier requise."}, status_code=411)
-            limit = MAX_BYTES + 65536 if request.url.path == "/api/upload" else 4096
+            media = request.url.path == "/api/upload" or request.url.path.endswith("/review")
+            limit = MAX_BYTES + 65536 if media else 4096
             if int(size) > limit:
                 return JSONResponse({"detail": TOO_LARGE}, status_code=413)
     return await call_next(request)
-
-
-class MediaError(Exception):
-    """An error that can be presented as-is to the guitarist."""
-
-
-async def run(*args: str, timeout: int, failure: str, exit_errors: dict[int, str] | None = None) -> bytes:
-    process = await asyncio.create_subprocess_exec(
-        *args, cwd=ROOT, stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-    )
-    try:
-        output, _ = await asyncio.wait_for(process.communicate(), timeout)
-    finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
-    if process.returncode != 0:
-        raise MediaError((exit_errors or {}).get(process.returncode, failure))
-    return output
 
 
 def duration_error(duration: float) -> str:
@@ -254,6 +252,29 @@ def validate_wav(wav: Path):
             raise MediaError("La piste audio est vide.")
 
 
+def read_progress(path: Path) -> dict | None:
+    """Expose only validated counters from the current separation worker."""
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 256:
+            return None
+        data = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    processed, total = data.get("processed"), data.get("total")
+    if (type(processed) not in (int, float) or type(total) not in (int, float)
+            or not 0 <= processed <= total <= MAX_SECONDS or total == 0):
+        return None
+    result = {"processed": processed, "total": total}
+    if "encoded" in data:
+        encoded = data["encoded"]
+        if processed != total or type(encoded) is not int or not 0 <= encoded <= len(STEMS):
+            return None
+        result["encoded"] = encoded
+    return result
+
+
 def read_waveforms(folder: Path) -> dict:
     path = folder / "waveforms.json"
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 256 * 1024:
@@ -299,6 +320,7 @@ async def analyze(job: Job, source: Path, title: str):
             wav = source.with_suffix(".wav")
             if job.isolate:
                 job.status = "separating"
+                job.progress_path = source.parent / PROGRESS_FILE
                 await run(
                     sys.executable, "-m", "backend.separate", str(source), str(wav), str(source.parent),
                     timeout=1800, failure=SEPARATION_ERROR, exit_errors={3: TOO_LONG},
@@ -339,8 +361,10 @@ async def analyze(job: Job, source: Path, title: str):
                     if not positions or not result["notes"]:
                         raise MediaError(NO_TAB)
                     result["positions"] = positions
-            elif not job.isolate and not result["notes"]:
-                raise MediaError("Aucune note détectée. Essayez un passage où la guitare est plus audible.")
+            # The first pass supplies timing and the original waveform. A bass
+            # or piano piece may be entirely outside the guitar's range.
+            elif not job.isolate and not any(result["waveform"]):
+                raise MediaError("La piste audio est silencieuse.")
             if job.isolate:
                 result["stems"] = read_waveforms(source.parent)
                 job.stems = save_stems(source.parent)
@@ -354,6 +378,7 @@ async def analyze(job: Job, source: Path, title: str):
         logging.exception("Transcription failed")
         job.error = "Impossible d’analyser la piste audio."
     finally:
+        job.progress_path = None
         if job.error:
             job.status = "error"
         if job.status in {"done", "error"}:
@@ -367,7 +392,7 @@ async def submit(
     visual: bool = False,
 ):
     if isolate and visual:
-        raise HTTPException(422, "Choisissez soit la lecture à l’écran, soit l’isolation de la guitare.")
+        raise HTTPException(422, "Choisissez soit la lecture à l’écran, soit la séparation des pistes.")
     if video_id:
         for job in jobs.values():
             if (job.video_id, job.isolate, job.visual) == (video_id, isolate, visual) and job.status != "error":
@@ -427,7 +452,203 @@ async def status(job_id: str):
     job = jobs[job_id]
     if job.expiry:
         keep_alive(job)
-    return {"status": job.status, "result": job.result, "error": job.error}
+    data = {"status": job.status, "result": job.result, "error": job.error}
+    if job.status == "separating" and job.progress_path:
+        progress = read_progress(job.progress_path)
+        if progress is not None:
+            data["progress"] = progress
+    return data
+
+
+class TimedText(BaseModel, strict=True):
+    start: float = Field(ge=0, le=MAX_SECONDS + 1)
+    end: float = Field(ge=0, le=MAX_SECONDS + 1)
+    text: str = Field(min_length=1)
+
+
+class LyricLine(TimedText):
+    words: list[TimedText] | None = None
+
+
+class Lyrics(BaseModel, strict=True):
+    language: str
+    lines: list[LyricLine]
+
+
+async def transcribe_lyrics(job: Job, vocals: Path):
+    try:
+        async with app.state.lyrics:
+            job.lyrics = {"status": "transcribing"}
+            data = await run(
+                sys.executable, "-m", "backend.lyrics", str(vocals),
+                timeout=1200, failure=LYRICS_ERROR, exit_errors={3: LYRICS_DOWNLOAD_ERROR},
+            )
+        result = Lyrics.model_validate_json(data)
+        if any(t.end < t.start for line in result.lines for t in (line, *(line.words or []))):
+            raise MediaError(LYRICS_ERROR)
+        # An empty list is a valid, cacheable instrumental passage.
+        job.lyrics = {"status": "done", "result": result.model_dump(exclude_none=True)}
+    except MediaError as exc:
+        job.lyrics = {"status": "error", "error": str(exc)}
+    except TimeoutError:
+        job.lyrics = {"status": "error", "error": "La transcription des paroles a pris trop de temps. Essayez un extrait plus court."}
+    except ValueError:
+        job.lyrics = {"status": "error", "error": LYRICS_ERROR}
+    except Exception:
+        logging.exception("Lyrics transcription failed")
+        job.lyrics = {"status": "error", "error": LYRICS_ERROR}
+
+
+def lyrics_job(job_id: str) -> Job:
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "Analyse introuvable ou expirée. Relancez la séparation des pistes.")
+    if not job.isolate or job.status != "done" or not job.stems:
+        raise HTTPException(409, "Terminez la séparation des pistes avant de transcrire les paroles.")
+    return job
+
+
+class LyricsRequest(BaseModel, extra="forbid"):
+    """Only the job's own vocal stem may be transcribed."""
+
+
+@app.post("/api/jobs/{job_id}/lyrics")
+async def start_lyrics(job_id: str, body: LyricsRequest):
+    job = lyrics_job(job_id)
+    if not job.lyrics or job.lyrics["status"] == "error":
+        vocals = Path(job.stems.name) / "vocals.mp3"
+        if vocals.is_symlink() or not vocals.is_file() or not vocals.stat().st_size:
+            raise HTTPException(409, "Piste de voix indisponible. Relancez la séparation des pistes.")
+        # Separation has already finished. Reuse its task slot for cancellation
+        # and shutdown, and cache the lyrics independently from the tablature.
+        job.lyrics = {"status": "queued"}
+        job.task = asyncio.create_task(transcribe_lyrics(job, vocals))
+    keep_alive(job)
+    return JSONResponse(job.lyrics, status_code=202, headers={"Cache-Control": "private, no-store"})
+
+
+@app.get("/api/jobs/{job_id}/lyrics")
+async def get_lyrics(job_id: str):
+    job = lyrics_job(job_id)
+    if not job.lyrics:
+        raise HTTPException(404, "Lancez la transcription des paroles.")
+    keep_alive(job)
+    return JSONResponse(job.lyrics, headers={"Cache-Control": "private, no-store"})
+
+
+def local_browser(request: Request) -> bool:
+    # The shared HTTP site has no user accounts. Only the operator's browser
+    # may spend credits. Never trust a forwarded address or Host by itself.
+    return bool(request.client and request.client.host in {"127.0.0.1", "::1"}
+                and request.url.hostname in {"127.0.0.1", "localhost", "::1"}
+                and request.headers.get("origin") == f"{request.url.scheme}://{request.url.netloc}"
+                and request.headers.get("sec-fetch-site", "same-origin") == "same-origin")
+
+
+async def review_images(job: Job, video: UploadFile | None, start: float, end: float, times: list[float]):
+    # Keep neither the uploaded original nor a copy of the YouTube stream.
+    with TemporaryDirectory(prefix="riffline-frames-") as folder:
+        source = Path(folder) / "source.media"
+        if job.video_id:
+            await youtube(job.video_id, source, video=True, max_height=720)
+        elif video and video.size and video.size <= MAX_BYTES:
+            with source.open("wb") as stream:
+                while chunk := await video.read(1024**2):
+                    stream.write(chunk)
+        else:
+            raise HTTPException(422, "Vidéo manquante ou trop volumineuse.")
+        return await video_frames(source, start, end, times)
+
+
+PRIVATE = {"Cache-Control": "private, no-store"}
+
+
+@app.post("/api/jobs/{job_id}/review")
+async def prepare_review(job_id: str, request: Request, passage: str = Form(max_length=64000),
+                         video: UploadFile | None = None):
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "Analyse expirée. Relancez la séparation des pistes.")
+    if job.status != "done" or not job.isolate or not job.stems or not job.result or not job.result.get("pitch"):
+        raise HTTPException(409, "La piste guitare isolée et sa courbe de hauteur sont nécessaires.")
+    try:
+        score = review.Passage.model_validate_json(passage)
+        start, end = score.bounds(job.result["duration"])
+    except ValueError:
+        raise HTTPException(422, "Vérifiez les notes et les limites de cette mesure.") from None
+    if video and (not score.images or job.video_id):
+        raise HTTPException(422, "Fichier vidéo inattendu.")
+    if app.state.review.locked():
+        raise HTTPException(429, "Un autre extrait est en préparation. Réessayez dans un instant.")
+    keep_alive(job)
+    async with app.state.review:
+        try:
+            audio = await guitar_clip(Path(job.stems.name) / "guitar.mp3", start, end)
+        except RuntimeError as exc:
+            raise HTTPException(422, "Impossible de préparer la guitare isolée.") from exc
+        frames = []
+        if score.images:
+            try:
+                frames = await review_images(job, video, start, end, score.moments())
+            except (MediaError, TimeoutError, RuntimeError):
+                # Show what is actually available before the user decides to send.
+                pass
+        if job.id not in jobs:
+            raise HTTPException(404, "L’analyse a expiré pendant la préparation.")
+        prepared = review.prepare(score, start, end, job.result["pitch"], audio, frames)
+        local = local_browser(request)
+        # A second preview of identical evidence should reuse any paid result.
+        token = next((token for token, other in job.reviews.items()
+                      if other.prompt == prepared.prompt and other.frames == frames), None)
+        if token is not None:
+            prepared = job.reviews.pop(token)
+        else:
+            token = uuid4().hex
+            if len(job.reviews) >= 3:
+                del job.reviews[next(iter(job.reviews))]
+        job.reviews[token] = prepared
+        return JSONResponse({
+            "token": token, "reference": prepared.reference,
+            "direct": local and bool(api_key()), "local": local,
+            "reply": prepared.reply.model_dump() if local and prepared.reply else None,
+            "audio": review.data_url("audio/wav", audio),
+            "frames": [{"time": round(t, 3), "url": review.data_url("image/jpeg", image)} for t, image in frames],
+        }, headers=PRIVATE)
+
+
+def prepared_review(job_id: str, token: str) -> review.Review:
+    job = jobs.get(job_id)
+    if not job or token not in job.reviews:
+        raise HTTPException(404, "Extrait expiré. Préparez à nouveau cette mesure.")
+    keep_alive(job)
+    return job.reviews[token]
+
+
+@app.get("/api/jobs/{job_id}/review/{token}.zip")
+async def review_archive(job_id: str, token: str):
+    prepared = prepared_review(job_id, token)
+    return Response(prepared.archive(), media_type="application/zip", headers={
+        **PRIVATE, "Content-Disposition": f'attachment; filename="Riffline-mesure-{prepared.measure}.zip"',
+    })
+
+
+@app.post("/api/jobs/{job_id}/review/{token}/astra")
+async def refine(job_id: str, token: str, request: Request):
+    if not local_browser(request) or request.headers.get("x-riffline-confirm") != review.MODEL:
+        raise HTTPException(403, "L’envoi à Astra doit être confirmé depuis le navigateur local.")
+    key = api_key()
+    if not key:
+        raise HTTPException(503, "Configurez OPENAI_API_KEY sur le serveur ou utilisez le ZIP pour ChatGPT.")
+    prepared = prepared_review(job_id, token)
+    if app.state.astra.locked():
+        raise HTTPException(429, "Une vérification par Astra est déjà en cours.")
+    async with app.state.astra:
+        if prepared.reply is None:
+            try:
+                prepared.reply = await review.ask_astra(prepared, key)
+            except review.ReviewError as exc:
+                raise HTTPException(502, str(exc)) from exc
+        return JSONResponse(prepared.reply.model_dump(), headers=PRIVATE)
 
 
 @app.post("/api/jobs/{job_id}/download")
@@ -477,7 +698,6 @@ async def cancel(job_id: str):
         return
     discard(job)
     if job.task and not job.task.done():
-        job.task.cancel()
         await asyncio.gather(job.task, return_exceptions=True)
 
 

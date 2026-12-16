@@ -67,7 +67,8 @@ async function resumeRiffline() {
   if (!data || currentId() !== videoId) return
   const { score, origin, start } = data
   let video, timer, last = start, saved = start, waiting = true, stopped = false
-  const sheet = createRifflineSheet(seek, back, dismiss, null, true)
+  const sheet = createRifflineSheet(seek, back, dismiss, null, true,
+    value => void send({ type: 'here-offset', value }))
   sheet.update(score)
 
   function seek(t) {
@@ -97,7 +98,10 @@ async function resumeRiffline() {
     const url = new URL('/', origin)
     url.searchParams.set('v', videoId)
     url.searchParams.set('piste', score.partId)
+    if (score.guided) url.searchParams.set('cases', 'video')
+    if (score.lyrics) url.searchParams.set('paroles', '1')
     url.searchParams.set('t', String(last))
+    url.searchParams.set('decalage', String(Math.round(score.offset * 1000)))
     dismiss()
     location.replace(url.href)
   }

@@ -28,7 +28,7 @@ function Strokes({ kind, left, right, down, amount, release }: Mark) {
 
 export function Gesture({ mark, x, string }: { mark: Mark; x: number; string: number }) {
   return <svg className="gesture" aria-hidden="true" data-gesture={mark.kind} data-release={mark.release || undefined}
-    style={{ left: x * 100 + '%', top: string * 20 + '%' }}>
+    style={{ left: x * 100 + '%', top: 'calc(var(--step) * ' + string + ')' }}>
     <Strokes {...mark} />
   </svg>
 }

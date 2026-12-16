@@ -1,10 +1,11 @@
+import { useEffect, useState } from 'react'
 import { ChevronDown, ListMusic, LoaderCircle, ScanLine, X } from 'lucide-react'
 import { Mixer, Prepare } from './Mixer'
 import { clock, type Track } from './music'
 import type { Part } from './passages'
 import { parts, type useParts } from './parts'
 import type { Player } from './usePlayer'
-import type { Stage } from './api'
+import type { SeparationProgress, Stage } from './api'
 
 export const stages: Record<Stage, string> = {
   uploading: 'Import du fichier…', queued: 'Préparation de la piste…',
@@ -12,6 +13,30 @@ export const stages: Record<Stage, string> = {
   separating: 'Séparation des 6 pistes… Le calcul peut prendre quelques minutes.',
   reading: 'Lecture des cases et du curseur de la vidéo…',
   locating: 'Recherche des positions sur le manche…',
+}
+
+function Separation({ detail, cancel }: { detail?: SeparationProgress; cancel: () => void }) {
+  const [elapsed, setElapsed] = useState(0)
+  useEffect(() => {
+    const start = Date.now()
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const encoding = detail?.encoded !== undefined
+  const value = encoding ? detail.encoded : detail?.processed
+  const total = encoding ? 7 : detail?.total
+  const phase = encoding ? 'Encodage audio' : 'Séparation des 6 pistes'
+  return <div className="separating separation-status">
+    <div>
+      <span role="status">{phase}</span>
+      {value !== undefined && total ? <>
+        <span className="mono">{encoding ? value + ' / ' + total : clock(value) + ' / ' + clock(total)}</span>
+        <progress aria-label={phase} value={value} max={total} />
+      </> : <span className="mono" aria-label="Temps écoulé">{clock(elapsed)}</span>}
+      <small>La tablature apparaîtra après la transcription. Le calcul peut prendre plusieurs minutes.</small>
+    </div>
+    <button onClick={cancel}>Annuler</button>
+  </div>
 }
 
 export function PartControls({ track, selection, player, compact, editRanges, time, seek }: {
@@ -43,21 +68,24 @@ export function PartControls({ track, selection, player, compact, editRanges, ti
             </select>}
           <button className="modify" onClick={editRanges} title="Modifier les passages de guitare solo"><ListMusic />Passages</button>
         </div>}
-        {!stage && part !== 'visual' && track.kind !== 'audio' &&
+        {!stage && selection.ready && (part === 'lead' || part === 'guitar') && track.kind !== 'audio' &&
           <button className="modify" aria-pressed={guided} onClick={() => void choose(part, 'guide')}
             title={guided ? 'Revenir aux positions estimées par le son seul' : 'Repérer les cases dans la vidéo sans changer de piste'}>
             <ScanLine />Cases vidéo
           </button>}
       </div>
       {isolated?.stems ? <Mixer key={isolated.id} id={isolated.id} player={player}
-        waveforms={isolated.stems} duration={track.duration} expanded={part === 'mix' && !compact} /> :
-        stage && requested === 'mix' && !locating ? <div className="separating" role="status">
-          <LoaderCircle className="spin" />{stage === 'transcribing' ? 'Transcription des guitares…' : 'Séparation des 6 pistes…'}
+        waveforms={isolated.stems} duration={track.duration} expanded={part === 'guitar' && !compact}
+        focus={part === 'bass' || part === 'piano' ? part : 'guitar'} /> :
+        stage === 'separating' ? <Separation detail={selection.detail} cancel={selection.cancel} /> :
+        stage && requested !== 'visual' && !locating ? <div className="separating" role="status">
+          <LoaderCircle className="spin" />{stages[stage]}
           <button onClick={selection.cancel}>Annuler</button>
         </div> : !stage && <Prepare onClick={() => void choose(part, 'mixer')} />}
     </section>
-    {stage && (requested !== 'mix' || locating) && <div role="status" className="notice"><LoaderCircle className="spin" />{stages[stage]}<button onClick={selection.cancel}>Annuler</button></div>}
-    {error && <div role="alert" className="notice error"><span>{error} Piste affichée · {parts[part]}</span>
+    {stage && stage !== 'separating' && (requested === 'visual' || locating) && <div role="status" className="notice"><LoaderCircle className="spin" />{stages[stage]}<button onClick={selection.cancel}>Annuler</button></div>}
+    {error && <div role="alert" className="notice error"><span>{error}{selection.ready && ' Piste affichée · ' + parts[part]}</span>
       <button className="icon-btn" title="Fermer" onClick={() => selection.fail('')}><X /></button></div>}
+    {selection.missingStem && <div role="status" className="notice">La transcription de la piste {parts[part]} est indisponible. Son enregistrement reste accessible dans le mixeur.</div>}
   </>
 }

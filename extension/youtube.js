@@ -98,7 +98,7 @@ chrome.runtime.onConnect.addListener(port => {
       sheet = createRifflineSheet(seek, () => port.postMessage({ type: 'return' }), detach,
         () => port.postMessage({ type: 'split', bounds: {
           left: screen.availLeft, top: screen.availTop, width: screen.availWidth, height: screen.availHeight,
-        } }))
+        } }), false, value => port.postMessage({ type: 'offset', value }))
       return
     }
     if (type === 'layout') {
@@ -108,6 +108,10 @@ chrome.runtime.onConnect.addListener(port => {
     if (type === 'disconnect') return stop(true)
     if (type === 'score') {
       sheet?.update(value)
+      return
+    }
+    if (type === 'offset') {
+      sheet?.setOffset(value)
       return
     }
     if (type === 'ping') {
