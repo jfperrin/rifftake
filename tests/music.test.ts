@@ -25,12 +25,18 @@ test('links, shares, embeds and Shorts all refer to a single YouTube video', () 
 
 test('pasting a RiffTake URL imports the same video and the shared playback settings', () => {
   const origin = 'http://localhost:5173'
-  const link = 'http://rifftake.local:5173/?v=yTcsgxU9jsA'
+  const link = 'http://127.0.0.1:5173/?v=yTcsgxU9jsA'
   const shared = riffTakeLink(link + '&t=64.25&piste=bass&extra=ignore&paroles=1', origin)
   assert.equal(shared?.id, 'yTcsgxU9jsA')
   assert.equal(shared?.start, 64.25)
   assert.equal(shared?.params.toString(), 'v=yTcsgxU9jsA&piste=bass&t=64.25&paroles=1')
   assert.equal(riffTakeLink(link, origin)?.start, 0)
+  const lan = 'http://studio.local:5173'
+  const score = lan + '/?v=yTcsgxU9jsA'
+  assert.equal(riffTakeLink(score, lan)?.id, 'yTcsgxU9jsA')
+  assert.equal(riffTakeLink(score, origin), undefined)
+  assert.equal(riffTakeLink(score, origin, ['studio.local'])?.id, 'yTcsgxU9jsA')
+  assert.equal(riffTakeLink(score.replace('5173', '8080'), origin, ['studio.local']), undefined)
   assert.equal(riffTakeLink('https://example.org/?v=yTcsgxU9jsA', origin), undefined)
   assert.equal(riffTakeLink(link + '!', origin), undefined)
   assert.equal(riffTakeLink(link.replace('/?', '/api/jobs?'), origin), undefined)

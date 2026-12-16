@@ -339,7 +339,7 @@ function App() {
 
   async function load(file?: File, video?: string, start = 0) {
     if (pending.current) return
-    const shared = !file && !video ? riffTakeLink(url, location.origin) : undefined
+    const shared = !file && !video ? riffTakeLink(url, location.origin, import.meta.env.RIFFTAKE_HOSTS) : undefined
     const source = file ?? shared?.id ?? youtubeId(video ?? url)
     if (!source) {
       setError('Collez un lien YouTube valide ou une adresse de partition RiffTake.')

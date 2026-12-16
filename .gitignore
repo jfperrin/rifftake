@@ -15,3 +15,17 @@ test-results/
 downloads/
 public/Riffline-*.zip
 public/RiffTake-*.zip
+
+# Réglages, identifiants et fichiers privés
+.idea/
+.vscode/
+.aws/
+.agents/
+.codex/
+.impeccable/
+extension-hosts.local.json
+*.key
+*.pem
+*.p12
+*.pfx
+*.[mM][pP]4

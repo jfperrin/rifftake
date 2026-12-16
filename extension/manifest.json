@@ -3,19 +3,15 @@
   "name": "RiffTake",
   "description": "Synchronise la tablature, la courbe de hauteur et les paroles avec les vidéos YouTube ouvertes depuis RiffTake.",
   "icons": { "128": "rifftake.png" },
-  "version": "1.6.1",
+  "version": "1.6.2",
   "permissions": ["storage"],
   "background": { "service_worker": "worker.js" },
   "content_scripts": [
     {
-      "matches": [
-        "http://localhost/*", "http://127.0.0.1/*", "http://rifftake.local/*",
-        "http://192.0.2.1/*", "http://192.0.2.2/*"
-      ],
+      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
       "include_globs": [
         "http://localhost:5173/*", "http://localhost:8787/*",
-        "http://127.0.0.1:5173/*", "http://127.0.0.1:8787/*",
-        "http://rifftake.local:5173/*", "http://192.0.2.1:5173/*", "http://192.0.2.2:5173/*"
+        "http://127.0.0.1:5173/*", "http://127.0.0.1:8787/*"
       ],
       "js": ["local.js"]
     },

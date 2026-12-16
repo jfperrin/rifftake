@@ -459,7 +459,7 @@ def check_lyrics(page):
     print("Astra hors ligne, repli ZIP, validation de la mesure, correction et annulation OK")
 
     # Pasting a link shared by another tester must keep the current server.
-    page.get_by_label("Lien YouTube").fill("http://rifftake.local:5173/?v=yTcsgxU9jsA&piste=bass&t=4.2")
+    page.get_by_label("Lien YouTube").fill("http://localhost:5173/?v=yTcsgxU9jsA&piste=bass&t=4.2")
     with page.expect_request(lambda r: r.url == app + "/api/jobs" and r.method == "POST") as imported:
         page.get_by_text("Transcrire", exact=True).click()
     assert imported.value.post_data_json["videoId"] == "yTcsgxU9jsA"

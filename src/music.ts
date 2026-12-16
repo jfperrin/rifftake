@@ -66,11 +66,13 @@ const videoId = /^[a-zA-Z0-9_-]{11}$/
 
 // Accept an existing RiffTake score pasted into the import field. Copy only
 // playback settings, never navigate to or request the pasted address.
-export function riffTakeLink(input: string, origin: string) {
+export function riffTakeLink(input: string, origin: string, hosts: string[] = []) {
   try {
     const url = new URL(input.trim())
-    const local = ['http://rifftake.local:5173', 'http://192.0.2.1:5173', 'http://192.0.2.2:5173',
-      'http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:8787', 'http://127.0.0.1:8787']
+    const local = [
+      'http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:8787', 'http://127.0.0.1:8787',
+      ...hosts.map(host => `http://${host}:5173`),
+    ]
     if (url.pathname !== '/' || url.username || url.password || (url.origin !== origin && !local.includes(url.origin))) return
     const id = url.searchParams.get('v')
     if (!id || !videoId.test(id)) return

@@ -795,7 +795,7 @@ with TemporaryDirectory() as profile, TemporaryDirectory() as unpacked, sync_pla
         app.goto(f"{APP}/?v={VIDEO}&piste=mix")
         expect(app.get_by_label("Piste de tablature")).to_have_value("guitar")
         expect(app.get_by_label("Piste de tablature").locator('option[value="mix"]')).to_have_count(0)
-        expect(app.locator("html")).to_have_attribute("data-riffline-version", "1.6.1")
+        expect(app.locator("html")).to_have_attribute("data-riffline-version", "1.6.2")
         expect(app.locator(".install-extension")).to_have_count(0)
         check_blocked(context, app)
         check_deferred_play(context, app)

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RiffTake — Confidentialité de l’extension Chrome</title>
+  <style>
+    body{margin:0 auto;padding:clamp(20px,5vw,60px);max-width:740px;background:#101113;color:#eceeef;font:17px/1.6 system-ui,sans-serif}
+    h1,h2{line-height:1.2;letter-spacing:-.03em}h1{font-size:clamp(28px,5vw,40px)}h2{font-size:22px;margin-top:1.7em}a,strong{color:#c1fa58}small{color:#bec3cc}
+  </style>
+</head>
+<body>
+<main>
+<strong>RiffTake</strong>
+<h1>Confidentialité de l’extension Chrome</h1>
+<small>Version 1.6.2 · 16 décembre 2026</small>
+<p>RiffTake synchronise une partition avec la vidéo YouTube choisie dans l’application RiffTake. Cette page décrit le fonctionnement de l’extension Chrome.</p>
+<h2>Quelles informations l’extension utilise-t-elle ?</h2>
+<p>Sur les pages de lecture YouTube, l’extension lit l’identifiant de la vidéo dans l’adresse pour vérifier si une partition lui est associée. Lors de la synchronisation, elle utilise la position de lecture, la vitesse, le volume, l’état du son, les pauses et les commandes de navigation pour faire suivre la partition et le lecteur.</p>
+<p>L’application fournit le titre, la piste choisie, le tempo, l’accordage, les notes et leurs corrections, les accords, la courbe de hauteur et, si vous les avez activées, les paroles synchronisées. En mode deux fenêtres, l’extension utilise aussi les dimensions de l’écran et les positions des fenêtres pour les disposer et les restaurer.</p>
+<h2>Où circulent ces informations ?</h2>
+<p>L’extension échange la partition et les commandes entre les onglets dans le navigateur. Lorsque vous ouvrez une vidéo depuis RiffTake, YouTube reçoit son identifiant et le minutage de départ dans l’adresse de lecture. Les services de YouTube relèvent des <a href="https://policies.google.com/privacy?hl=fr">règles de confidentialité de Google</a>.</p>
+<p>Lorsque la vidéo et la partition partagent un même onglet et que vous choisissez « Retour à RiffTake », le navigateur ouvre l’adresse de l’application avec l’identifiant de la vidéo, le minutage, la piste, le décalage et les options de suivi vidéo et de paroles. Ces paramètres peuvent figurer dans l’historique du navigateur et les journaux du serveur RiffTake. Si la vidéo et la partition occupent deux onglets, ce bouton réactive l’onglet RiffTake déjà ouvert.</p>
+<p>La version distribuée sur le Chrome Web Store accède à RiffTake sur le même ordinateur, en HTTP sur <code>localhost</code> ou <code>127.0.0.1</code>, sur les ports 5173 et 8787. Une version personnalisée pour un réseau local peut également utiliser les adresses configurées par la personne qui la prépare. Sur ce réseau, les paramètres HTTP circulent en clair.</p>
+<h2>Combien de temps les données sont-elles conservées ?</h2>
+<p>Pour la vue dans un même onglet, l’extension conserve temporairement la partition, l’adresse d’origine de l’application, l’identifiant vidéo, la position et le décalage dans la mémoire de session de Chrome. Fermer l’onglet associé supprime ces données de l’extension. Les données de session sont aussi effacées à la fermeture du navigateur. Les réglages de l’application et l’historique du navigateur sont gérés séparément.</p>
+<h2>Limitation de l’utilisation</h2>
+<p>L’extension utilise ces informations pour la synchronisation et l’affichage demandés. Elle ne les vend pas, ne les exploite pas à des fins publicitaires et n’intègre aucun outil de suivi statistique. L’utilisation des informations reçues des API Google respecte les <a href="https://developer.chrome.com/docs/webstore/program-policies/policies#limited_use">règles du Chrome Web Store relatives aux données utilisateur, y compris les exigences d’utilisation limitée</a>.</p>
+</main>
+</body>
+</html>

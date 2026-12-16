@@ -9,6 +9,7 @@
     "astra:key": "python3 -m backend.astra_key",
     "api": ".venv/bin/python -m uvicorn backend.server:app --host 127.0.0.1 --port 8787",
     "extensions": "python3 scripts/package_extensions.py",
+    "extensions:stores": "python3 scripts/package_extensions.py --stores",
     "prebuild": "npm run extensions",
     "build": "tsc --noEmit && vite build",
     "start": "npm run api",
